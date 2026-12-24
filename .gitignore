@@ -4,3 +4,4 @@ dist/
 .build_tools/
 *.spec
 *.csv
+diagnostico/

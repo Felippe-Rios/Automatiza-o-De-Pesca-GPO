@@ -1,22 +1,28 @@
-MACRO DE PESCA GPO
+MACRO DE PESCA GPO 1.1 (em teste)
 
-INSTALAR (uma vez)
-1. Tenha o Python 3 instalado (python.org; marque "Add Python to PATH").
-2. Extraia o zip e de dois cliques em instalar.bat (precisa de internet).
-3. O programa fica em dist\GPO Fishing Macro.exe.
+INSTALAR
+1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
+2. Extraia o zip numa pasta nova e rode instalar.bat (precisa de internet).
+3. Abra dist\GPO Fishing Macro.exe.
+
+PRIMEIRA CONFIGURACAO (Roblox no monitor principal)
+1. Pesca: com o minigame na tela, F8, ajuste a caixa azul, Enter.
+2. Iscas: para cada item clique em Marcar, passe o mouse sobre o local no
+   jogo e aperte F9. Abra a compra manualmente (tecla E) para ver os botoes.
+   sim = botao Sim | quantidade = campo do meio | comprar | cancelar
+3. Marque "Comprar isca automaticamente" e defina quantidade e intervalo.
 
 USAR
-1. Abra o Roblox na mesma resolucao e posicao de sempre, no monitor principal.
-2. Abra o .exe.
-3. Deixe o mouse sobre a agua e aperte F6 (inicia/pausa).
-4. Se ele nao enxergar o minigame: com o minigame na tela, aperte F8, ajuste
-   a caixa azul sobre ele, Enter salva. Depois F6.
-Para fechar: pause com F6 e feche a janela.
+Fique ao lado da isca, com a vara na mao. Mouse sobre a agua, F6.
+F6 tambem pausa (inclusive no meio de uma compra).
 
-AJUSTES (dist\gpo_fishing_config.json; reabra o programa depois)
-control_prediction_seconds  barra passa da linha: aumente. Freia antes: diminua.
-follow_cursor               false para o macro nao mover o mouse no minigame.
-dry_run                     true para apenas mostrar o que faria, sem clicar.
+PRIMEIRO TESTE DE COMPRA
+Marque "Comprar tambem ao iniciar", use quantidade 1 e observe.
 
-SE DER ERRADO
-Envie um video curto do minigame e o arquivo dist\gpo_reeling_log.csv.
+AJUSTES
+"Seguir a barra preta pelo": centro (como antes) ou topo. Use topo se a parte
+de baixo da barra preta nunca sai do fundo.
+
+SE FALHAR
+Envie imagens da pasta dist\diagnostico (principalmente de noite) e o
+arquivo dist\gpo_reeling_log.csv.

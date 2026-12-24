@@ -37,7 +37,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "control_area": [0.57, 0.22, 0.045, 0.40],
     "progress_area": [0.62, 0.24, 0.055, 0.34],
     "cursor_x": 0.58,
-    "follow_cursor": True,
+    "follow_cursor": False,
     "dry_run": True,
     "hold_rises": True,
     "line_brightness": 205,
@@ -53,6 +53,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "control_prediction_seconds": 0.06,
     "frame_log": True,
     "dropout_grace_seconds": 0.1,
+    "bar_reference": "centro",
+    "save_diagnostics": True,
+    "bait_enabled": False,
+    "bait_on_start": False,
+    "bait_amount": 50,
+    "bait_every_casts": 50,
+    "bait_points": {},
+    "bait_step_seconds": 1.2,
+    "config_version": 2,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
     "minigame_lost_seconds": 0.8,
@@ -82,6 +91,10 @@ def load_config() -> dict[str, Any]:
     user_config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     config = DEFAULT_CONFIG.copy()
     config.update(user_config)
+    if int(user_config.get("config_version", 1)) < 2:
+        config["follow_cursor"] = False
+        config["alignment_deadband_px"] = 0
+        config["config_version"] = 2
     return config
 
 
@@ -89,7 +102,7 @@ def save_config(config: dict[str, Any]) -> None:
     CONFIG_PATH.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
-def calibrate_area(config: dict[str, Any]) -> dict[str, Any] | None:
+def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None:
     """Show a temporary transparent overlay for selecting the full minigame."""
     try:
         import tkinter as tk
@@ -110,7 +123,7 @@ def calibrate_area(config: dict[str, Any]) -> dict[str, Any] | None:
     x2 = min(screen_w - 1, x1 + max(80, round(width * screen_w)))
     y2 = min(screen_h - 1, y1 + max(100, round(height * screen_h)))
 
-    root = tk.Tk()
+    root = tk.Toplevel(parent)
     root.title("GPO - calibrar área do minigame")
     root.attributes("-fullscreen", True)
     root.attributes("-topmost", True)
@@ -256,7 +269,8 @@ def calibrate_area(config: dict[str, Any]) -> dict[str, Any] | None:
     root.bind("<Return>", on_save)
     root.bind("<Escape>", on_cancel)
     draw()
-    root.mainloop()
+    root.focus_force()
+    parent.wait_window(root)
     return result
 
 
@@ -310,10 +324,31 @@ def horizontal_bright_line(image: np.ndarray, brightness: int) -> tuple[int | No
     return best_y, score
 
 
-def dark_control_band(image: np.ndarray, target_y: int | None = None) -> int | None:
-    """Return the vertical center of the dark control band."""
+def ui_black_mask(image: np.ndarray) -> np.ndarray:
+    """Pixels with the flat neutral black of the game's bar (about 37,37,37)."""
+    pixels = image.astype(np.int16)
+    spread = pixels.max(axis=2) - pixels.min(axis=2)
+    match = (spread <= 2) & (np.abs(pixels[:, :, 1] - 37) <= 6)
+    return np.where(match, 255, 0).astype(np.uint8)
+
+
+def dark_control_band(
+    image: np.ndarray, target_y: int | None = None, reference: str = "centro"
+) -> int | None:
+    """Locate the control bar: exact UI color first, any dark pixel as fallback."""
+    found = band_position(ui_black_mask(image), target_y, reference)
+    if found is not None:
+        return found
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     dark = np.where(gray <= 78, 255, 0).astype(np.uint8)
+    return band_position(dark, target_y, reference)
+
+
+def band_position(
+    dark: np.ndarray, target_y: int | None, reference: str
+) -> int | None:
+    """Return the top or the center of the best band in a binary mask."""
+    image = dark
     kernel_width = max(5, min(image.shape[1], round(image.shape[1] * 0.25)))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1))
     band_mask = cv2.morphologyEx(dark, cv2.MORPH_OPEN, kernel)
@@ -361,6 +396,8 @@ def dark_control_band(image: np.ndarray, target_y: int | None = None) -> int | N
         return (distance, -int(np.max(row_scores[run])), -len(run))
 
     best = min(runs, key=rank)
+    if reference == "topo":
+        return int(best[0])
     return (int(best[0]) + int(best[-1])) // 2
 
 
@@ -415,6 +452,39 @@ def alignment_hold_action(
     return None
 
 
+BAIT_POINTS = ("sim", "quantidade", "comprar", "cancelar")
+
+
+class BuyAborted(Exception):
+    pass
+
+
+def point_to_screen(point: list[float], monitor: dict[str, int]) -> tuple[int, int]:
+    return (
+        monitor.get("left", 0) + round(point[0] * monitor["width"]),
+        monitor.get("top", 0) + round(point[1] * monitor["height"]),
+    )
+
+
+def nudge_mouse() -> None:
+    """Roblox may ignore a click after a teleport without a relative move."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.mouse_event(1, 1, 0, 0, 0)
+        ctypes.windll.user32.mouse_event(1, -1, 0, 0, 0)
+
+
+def has_color(image: np.ndarray, color: str) -> bool:
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    if color == "verde":
+        match = (hue >= 25) & (hue <= 50) & (sat >= 150) & (val >= 180)
+    else:
+        match = ((hue <= 6) | (hue >= 172)) & (sat >= 170) & (val >= 150)
+    return int(np.count_nonzero(match)) >= 40
+
+
 class FishingMacro:
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
@@ -440,6 +510,9 @@ class FishingMacro:
         self.target_candidate_last_seen: float | None = None
         self.control_candidate_since: float | None = None
         self.control_candidate_last_seen: float | None = None
+        self.casts_since_buy = 0
+        self.keys = keyboard.Controller()
+        self.closing = threading.Event()
 
     def reset_minigame_candidates(self) -> None:
         self.target_candidate_since = None
@@ -449,31 +522,22 @@ class FishingMacro:
 
     def toggle(self) -> None:
         if self.calibrating.is_set():
-            print("Calibration is open; finish it with Enter or cancel with Esc.")
+            print("Termine a calibracao primeiro (Enter ou Esc).")
             return
         with self.input_lock:
             if self.enabled.is_set():
                 self.enabled.clear()
                 self.release_mouse()
-                print("[F6] Macro paused.")
+                print("Macro pausado.")
                 return
-
-            if self.cast_point is None:
-                self.cast_point = tuple(self.mouse_controller.position)
+            self.cast_point = tuple(self.mouse_controller.position)
             self.empty_casts = 0
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
-            self.last_target_seen = None
-            self.progress_peak = 0.0
-            self.progress_reset_since = None
+            self.state = "START"
             self.enabled.set()
-            self.click_cast()
-            print("[F6] Macro running. Cast sent; waiting for the minigame.")
-
-    def request_calibration(self) -> None:
-        if not self.calibrating.is_set():
-            self.calibration_requested.set()
+            print("Macro ligado.")
 
     def release_mouse(self) -> None:
         with self.input_lock:
@@ -521,6 +585,7 @@ class FishingMacro:
             self.control_missing_since = None
             self.state = "WAIT_BITE"
             self.state_time = time.monotonic()
+            self.casts_since_buy += 1
 
     def minigame_visible(self, vision: Vision, now: float) -> bool:
         """Require a persistent fish line and control band before reeling."""
@@ -625,7 +690,9 @@ class FishingMacro:
             if screen_target_y is not None
             else None
         )
-        control_y = dark_control_band(control, control_target_y)
+        control_y = dark_control_band(
+            control, control_target_y, str(self.config["bar_reference"])
+        )
         progress = green_progress(progress_crop)
 
         if control_y is not None:
@@ -651,7 +718,119 @@ class FishingMacro:
             f"{target_y},{control_y},{int(self.is_holding)}\n"
         )
 
+    def wait(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if not self.enabled.is_set():
+                raise BuyAborted
+            time.sleep(0.02)
+
+    def click_at(self, sct: mss.mss, name: str) -> None:
+        if not self.enabled.is_set():
+            raise BuyAborted
+        x, y = point_to_screen(self.config["bait_points"][name], sct.monitors[1])
+        self.mouse_controller.position = (x, y)
+        nudge_mouse()
+        time.sleep(0.15)
+        self.mouse_controller.press(Button.left)
+        time.sleep(0.08)
+        self.mouse_controller.release(Button.left)
+
+    def tap(self, key: Any) -> None:
+        if not self.enabled.is_set():
+            raise BuyAborted
+        self.keys.press(key)
+        time.sleep(0.08)
+        self.keys.release(key)
+        time.sleep(0.05)
+
+    def quantity_window_open(self, sct: mss.mss) -> bool:
+        """True when both the Comprar and the Cancelar texts are on screen."""
+        monitor = sct.monitors[1]
+        for name, color in (("comprar", "verde"), ("cancelar", "vermelho")):
+            x, y = point_to_screen(self.config["bait_points"][name], monitor)
+            box = {"left": x - 40, "top": y - 14, "width": 80, "height": 28}
+            if not has_color(np.asarray(sct.grab(box))[:, :, :3], color):
+                return False
+        return True
+
+    def buy_bait(self, sct: mss.mss) -> None:
+        points = self.config["bait_points"]
+        missing = [name for name in BAIT_POINTS if name not in points]
+        if missing:
+            self.enabled.clear()
+            print(f"Compra nao configurada. Marque: {', '.join(missing)}.")
+            return
+        if bool(self.config["dry_run"]):
+            print("[SIMULACAO] compraria iscas agora")
+            self.casts_since_buy = 0
+            return
+        step = float(self.config["bait_step_seconds"])
+        amount = max(1, int(self.config["bait_amount"]))
+        self.release_mouse()
+        print(f"Comprando {amount} iscas...")
+        self.wait(step)
+        self.tap("e")
+        self.wait(step)
+        self.click_at(sct, "sim")
+        self.wait(step)
+        # Never type unless the quantity window is really there: digits
+        # typed into the game would switch hotbar items.
+        if not self.quantity_window_open(sct):
+            self.enabled.clear()
+            print("A janela de quantidade nao abriu. Macro pausado; confira os pontos.")
+            return
+        self.click_at(sct, "quantidade")
+        self.wait(0.4)
+        with self.keys.pressed(keyboard.Key.ctrl):
+            self.tap("a")
+        for digit in str(amount):
+            self.tap(digit)
+        self.wait(0.4)
+        self.click_at(sct, "comprar")
+        self.wait(step)
+        if self.quantity_window_open(sct):
+            print("A compra nao foi aceita (inventario cheio?). Cancelando.")
+            self.click_at(sct, "cancelar")
+            self.wait(step)
+        self.click_at(sct, "quantidade")  # center bubble: continue
+        self.wait(step)
+        self.casts_since_buy = 0
+        print("Compra encerrada; voltando a pescar.")
+
+    def recast(self, sct: mss.mss, starting: bool = False) -> None:
+        if bool(self.config["bait_enabled"]):
+            due = self.casts_since_buy >= int(self.config["bait_every_casts"])
+            if due or (starting and bool(self.config["bait_on_start"])):
+                try:
+                    self.buy_bait(sct)
+                except BuyAborted:
+                    print("Compra interrompida.")
+        self.click_cast()
+
+    def save_frame(self, sct: mss.mss) -> None:
+        """Keep the last 20 minigame images to diagnose lighting problems."""
+        if not bool(self.config["save_diagnostics"]):
+            return
+        monitor = sct.monitors[1]
+        rect = normalized_rect(
+            self.config["minigame_area"], monitor["width"], monitor["height"]
+        )
+        rect["left"] += monitor.get("left", 0)
+        rect["top"] += monitor.get("top", 0)
+        folder = ROOT / "diagnostico"
+        folder.mkdir(exist_ok=True)
+        image = np.asarray(sct.grab(rect))[:, :, :3]
+        cv2.imencode(".png", image)[1].tofile(
+            str(folder / f"minigame_{time.strftime('%Y%m%d_%H%M%S')}.png")
+        )
+        for old in sorted(folder.glob("minigame_*.png"))[:-20]:
+            old.unlink()
+
     def tick(self, sct: mss.mss) -> None:
+        if self.state == "START":
+            self.recast(sct, starting=True)
+            return
         now = time.monotonic()
         vision = self.capture_vision(sct)
         visible = vision.target_y is not None
@@ -674,6 +853,7 @@ class FishingMacro:
 
         if self.state == "READY":
             if minigame_active:
+                self.save_frame(sct)
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -688,11 +868,12 @@ class FishingMacro:
                     None if vision.control_y is not None else now
                 )
             elif not visible:
-                self.click_cast()
+                self.recast(sct)
             return
 
         if self.state == "WAIT_BITE":
             if minigame_active:
+                self.save_frame(sct)
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -716,8 +897,8 @@ class FishingMacro:
                     self.release_mouse()
                     print("No fishing minigame detected after repeated casts; paused.")
                     return
-                print("No bite detected; recasting.")
-                self.click_cast()
+                print("Sem mordida; lancando de novo.")
+                self.recast(sct)
             return
 
         if self.state == "REELING":
@@ -831,90 +1012,26 @@ class FishingMacro:
 
         if self.state == "WAIT_END":
             if now - self.state_time >= float(self.config["recast_delay_seconds"]):
-                print("Minigame ended; casting again.")
-                self.click_cast()
+                print("Minigame encerrado; lancando de novo.")
+                self.recast(sct)
 
     def run(self) -> None:
-        listener = keyboard.GlobalHotKeys(
-            {
-                self.config["toggle_key"]: self.toggle,
-                self.config["calibrate_key"]: self.request_calibration,
-            }
-        )
-        listener.start()
-        print(
-            f"Press {self.config['toggle_key']} to start/pause, "
-            f"{self.config['calibrate_key']} to calibrate, and Ctrl+C to close."
-        )
-        print("Place the cursor over a safe water point before starting.")
-
+        """Worker loop; the window and hotkeys live in gpo_app.py."""
         try:
             with mss.mss() as sct:
-                while True:
-                    if self.calibration_requested.is_set():
-                        self.calibration_requested.clear()
-                        self.enabled.clear()
-                        self.release_mouse()
-                        self.calibrating.set()
-                        try:
-                            updated = calibrate_area(self.config)
-                            if updated is not None:
-                                self.config = updated
-                                print("Minigame area saved. Macro remains paused; press F6 to start.")
-                            else:
-                                print("Calibration canceled; existing area kept.")
-                        finally:
-                            self.calibrating.clear()
-                        continue
-
+                while not self.closing.is_set():
                     if self.enabled.is_set():
                         try:
                             self.tick(sct)
-                        except Exception as error:  # Keep an input failure from leaving click held.
+                        except Exception as error:  # Never leave the click held.
                             self.enabled.clear()
                             self.release_mouse()
-                            print(f"Macro paused after an error: {error}")
-                    time.sleep(float(self.config["loop_delay_seconds"]))
-        except KeyboardInterrupt:
-            print("\nClosing macro.")
+                            print(f"Macro pausado por erro: {error}")
+                        time.sleep(float(self.config["loop_delay_seconds"]))
+                    else:
+                        time.sleep(0.05)
         finally:
             self.enabled.clear()
             self.release_mouse()
-            listener.stop()
             if self.log_file is not None:
                 self.log_file.close()
-
-
-def main() -> int:
-    try:
-        config = load_config()
-    except (OSError, json.JSONDecodeError) as error:
-        print(f"Could not read config: {error}", file=sys.stderr)
-        return 1
-
-    if sys.platform == "win32":
-        # Without this, short sleeps can last about 15 ms on Windows.
-        import ctypes
-
-        ctypes.windll.winmm.timeBeginPeriod(1)
-
-    macro = FishingMacro(config)
-    if "--auto-start" in sys.argv[1:]:
-        macro.cast_point = tuple(macro.mouse_controller.position)
-        macro.empty_casts = 0
-        macro.enabled.set()
-        macro.click_cast()
-        print("[AUTO START] Cast sent; waiting for the minigame.")
-    elif "--wait-for-bite" in sys.argv[1:]:
-        macro.cast_point = tuple(macro.mouse_controller.position)
-        macro.empty_casts = 0
-        macro.enabled.set()
-        macro.state = "WAIT_BITE"
-        macro.state_time = time.monotonic()
-        print("[AUTO START] Waiting for the current cast; no cast sent.")
-    macro.run()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

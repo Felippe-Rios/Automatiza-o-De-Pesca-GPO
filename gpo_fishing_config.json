@@ -26,7 +26,7 @@
     0.31733333333333336
   ],
   "cursor_x": 0.5591666666666667,
-  "follow_cursor": true,
+  "follow_cursor": false,
   "dry_run": false,
   "hold_rises": true,
   "line_brightness": 205,
@@ -48,5 +48,14 @@
   "max_empty_casts": 4,
   "loop_delay_seconds": 0.005,
   "cast_click_seconds": 0.07,
-  "debug_log_seconds": 0.1
+  "debug_log_seconds": 0.1,
+  "bar_reference": "centro",
+  "save_diagnostics": true,
+  "bait_enabled": false,
+  "bait_on_start": false,
+  "bait_amount": 50,
+  "bait_every_casts": 50,
+  "bait_points": {},
+  "bait_step_seconds": 1.2,
+  "config_version": 2
 }
