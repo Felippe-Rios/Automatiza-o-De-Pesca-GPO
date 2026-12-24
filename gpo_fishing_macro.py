@@ -53,7 +53,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "control_prediction_seconds": 0.06,
     "frame_log": True,
     "dropout_grace_seconds": 0.1,
-    "bar_reference": "centro",
+    "bar_reference": "topo",
     "save_diagnostics": True,
     "bait_enabled": False,
     "bait_on_start": False,
@@ -61,7 +61,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bait_every_casts": 50,
     "bait_points": {},
     "bait_step_seconds": 1.2,
-    "config_version": 2,
+    "config_version": 3,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
     "minigame_lost_seconds": 0.8,
@@ -95,6 +95,9 @@ def load_config() -> dict[str, Any]:
         config["follow_cursor"] = False
         config["alignment_deadband_px"] = 0
         config["config_version"] = 2
+    if int(user_config.get("config_version", 1)) < 3:
+        config["bar_reference"] = "topo"
+        config["config_version"] = 3
     return config
 
 
@@ -295,18 +298,12 @@ def detector_areas(area: list[float]) -> dict[str, Any]:
 
 
 def horizontal_bright_line(image: np.ndarray, brightness: int) -> tuple[int | None, int]:
-    """Find the strongest thin bright/green horizontal line in a crop."""
+    """Find the white fish line, ignoring the green line of the progress bar."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
     white = (gray >= brightness) & (hsv[:, :, 1] <= 115)
-    green = (
-        (hsv[:, :, 0] >= 28)
-        & (hsv[:, :, 0] <= 85)
-        & (hsv[:, :, 1] >= 75)
-        & (hsv[:, :, 2] >= 100)
-    )
-    mask = np.where(white | green, 255, 0).astype(np.uint8)
+    mask = np.where(white, 255, 0).astype(np.uint8)
 
     kernel_width = max(5, min(image.shape[1], round(image.shape[1] * 0.16)))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1))
@@ -318,7 +315,8 @@ def horizontal_bright_line(image: np.ndarray, brightness: int) -> tuple[int | No
         row_scores[-edge_margin:] = 0
     best_y = int(np.argmax(row_scores))
     score = int(row_scores[best_y])
-    minimum = max(22, round(image.shape[1] * 0.35))
+    # At night the faded ends of the line get darker, so it looks shorter.
+    minimum = max(16, round(image.shape[1] * 0.25))
     if score < minimum:
         return None, score
     return best_y, score
@@ -336,7 +334,9 @@ def dark_control_band(
     image: np.ndarray, target_y: int | None = None, reference: str = "centro"
 ) -> int | None:
     """Locate the control bar: exact UI color first, any dark pixel as fallback."""
-    found = band_position(ui_black_mask(image), target_y, reference)
+    found = band_position(
+        ui_black_mask(image), target_y, reference, max_fraction=1.0
+    )
     if found is not None:
         return found
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -345,7 +345,10 @@ def dark_control_band(
 
 
 def band_position(
-    dark: np.ndarray, target_y: int | None, reference: str
+    dark: np.ndarray,
+    target_y: int | None,
+    reference: str,
+    max_fraction: float = 0.75,
 ) -> int | None:
     """Return the top or the center of the best band in a binary mask."""
     image = dark
@@ -379,7 +382,7 @@ def band_position(
             merged.append(piece)
 
     min_height = max(8, round(image.shape[0] * 0.08))
-    max_height = round(image.shape[0] * 0.75)
+    max_height = round(image.shape[0] * max_fraction)
     runs = [
         run
         for run in merged
