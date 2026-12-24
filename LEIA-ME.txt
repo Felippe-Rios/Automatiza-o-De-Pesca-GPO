@@ -1,0 +1,22 @@
+MACRO DE PESCA GPO
+
+INSTALAR (uma vez)
+1. Tenha o Python 3 instalado (python.org; marque "Add Python to PATH").
+2. Extraia o zip e de dois cliques em instalar.bat (precisa de internet).
+3. O programa fica em dist\GPO Fishing Macro.exe.
+
+USAR
+1. Abra o Roblox na mesma resolucao e posicao de sempre, no monitor principal.
+2. Abra o .exe.
+3. Deixe o mouse sobre a agua e aperte F6 (inicia/pausa).
+4. Se ele nao enxergar o minigame: com o minigame na tela, aperte F8, ajuste
+   a caixa azul sobre ele, Enter salva. Depois F6.
+Para fechar: pause com F6 e feche a janela.
+
+AJUSTES (dist\gpo_fishing_config.json; reabra o programa depois)
+control_prediction_seconds  barra passa da linha: aumente. Freia antes: diminua.
+follow_cursor               false para o macro nao mover o mouse no minigame.
+dry_run                     true para apenas mostrar o que faria, sem clicar.
+
+SE DER ERRADO
+Envie um video curto do minigame e o arquivo dist\gpo_reeling_log.csv.

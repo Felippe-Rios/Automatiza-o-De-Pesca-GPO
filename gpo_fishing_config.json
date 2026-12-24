@@ -1,0 +1,51 @@
+{
+  "toggle_key": "<f6>",
+  "calibrate_key": "<f8>",
+  "minigame_area": [
+    0.5333333333333333,
+    0.3277777777777778,
+    0.08072916666666667,
+    0.44074074074074077
+  ],
+  "play_area": [
+    0.5430208333333333,
+    0.38507407407407407,
+    0.03390625,
+    0.3261481481481482
+  ],
+  "control_area": [
+    0.5470572916666666,
+    0.38507407407407407,
+    0.02744791666666667,
+    0.3261481481481482
+  ],
+  "progress_area": [
+    0.5753125,
+    0.3982962962962963,
+    0.02260416666666667,
+    0.31733333333333336
+  ],
+  "cursor_x": 0.5591666666666667,
+  "follow_cursor": true,
+  "dry_run": false,
+  "hold_rises": true,
+  "line_brightness": 205,
+  "green_progress_threshold": 0.98,
+  "progress_reset_peak_threshold": 0.75,
+  "progress_reset_low_threshold": 0.05,
+  "progress_reset_confirm_seconds": 0.25,
+  "minigame_confirm_seconds": 0.08,
+  "minigame_confirm_gap_seconds": 0.04,
+  "minigame_end_confirm_seconds": 0.65,
+  "target_prediction_seconds": 0.05,
+  "alignment_deadband_px": 0,
+  "control_prediction_seconds": 0.06,
+  "frame_log": true,
+  "bite_wait_seconds": 12.0,
+  "recast_delay_seconds": 0.3,
+  "minigame_lost_seconds": 0.8,
+  "max_empty_casts": 4,
+  "loop_delay_seconds": 0.005,
+  "cast_click_seconds": 0.07,
+  "debug_log_seconds": 0.1
+}
