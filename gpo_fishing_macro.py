@@ -36,9 +36,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "play_area": [0.53, 0.19, 0.09, 0.44],
     "control_area": [0.57, 0.22, 0.045, 0.40],
     "progress_area": [0.62, 0.24, 0.055, 0.34],
-    "cursor_x": 0.58,
-    "follow_cursor": False,
-    "dry_run": True,
     "hold_rises": True,
     "line_brightness": 205,
     "green_progress_threshold": 0.98,
@@ -61,6 +58,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bait_every_casts": 50,
     "bait_points": {},
     "bait_step_seconds": 1.2,
+    "fruit_enabled": False,
     "config_version": 3,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
@@ -70,6 +68,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cast_click_seconds": 0.07,
     "debug_log_seconds": 0.1,
 }
+
+
+# Settings from older versions that no longer exist.
+REMOVED_SETTINGS = ("cursor_x", "follow_cursor", "dry_run")
 
 
 @dataclass
@@ -92,12 +94,13 @@ def load_config() -> dict[str, Any]:
     config = DEFAULT_CONFIG.copy()
     config.update(user_config)
     if int(user_config.get("config_version", 1)) < 2:
-        config["follow_cursor"] = False
         config["alignment_deadband_px"] = 0
         config["config_version"] = 2
     if int(user_config.get("config_version", 1)) < 3:
         config["bar_reference"] = "topo"
         config["config_version"] = 3
+    for name in REMOVED_SETTINGS:
+        config.pop(name, None)
     return config
 
 
@@ -293,7 +296,6 @@ def detector_areas(area: list[float]) -> dict[str, Any]:
         "play_area": [left + width * 0.12, top + height * 0.13, width * 0.42, height * 0.74],
         "control_area": [left + width * 0.17, top + height * 0.13, width * 0.34, height * 0.74],
         "progress_area": [left + width * 0.52, top + height * 0.16, width * 0.28, height * 0.72],
-        "cursor_x": left + width * 0.32,
     }
 
 
@@ -456,6 +458,9 @@ def alignment_hold_action(
 
 
 BAIT_POINTS = ("sim", "quantidade", "comprar", "cancelar")
+FRUIT_POINT = "armazenar"
+ROD_SLOT = "1"
+FRUIT_SLOT = "2"
 
 
 class BuyAborted(Exception):
@@ -488,6 +493,14 @@ def has_color(image: np.ndarray, color: str) -> bool:
     return int(np.count_nonzero(match)) >= 40
 
 
+def is_store_button(image: np.ndarray) -> bool:
+    """True when the crop has the green of the Armazenar Frutas button."""
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    green = (hue >= 42) & (hue <= 58) & (sat >= 190) & (val >= 140)
+    return float(np.mean(green)) >= 0.15
+
+
 class FishingMacro:
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
@@ -514,6 +527,7 @@ class FishingMacro:
         self.control_candidate_since: float | None = None
         self.control_candidate_last_seen: float | None = None
         self.casts_since_buy = 0
+        self.fruit_blocked = False
         self.keys = keyboard.Controller()
         self.closing = threading.Event()
 
@@ -535,6 +549,7 @@ class FishingMacro:
                 return
             self.cast_point = tuple(self.mouse_controller.position)
             self.empty_casts = 0
+            self.fruit_blocked = False
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
@@ -545,10 +560,7 @@ class FishingMacro:
     def release_mouse(self) -> None:
         with self.input_lock:
             if self.is_holding:
-                if not bool(self.config["dry_run"]):
-                    self.mouse_controller.release(Button.left)
-                else:
-                    print("[DRY RUN] would release left click")
+                self.mouse_controller.release(Button.left)
                 self.is_holding = False
 
     def set_holding(self, hold: bool) -> None:
@@ -556,10 +568,7 @@ class FishingMacro:
             if hold:
                 if not self.enabled.is_set() or self.is_holding:
                     return
-                if not bool(self.config["dry_run"]):
-                    self.mouse_controller.press(Button.left)
-                else:
-                    print("[DRY RUN] would hold left click")
+                self.mouse_controller.press(Button.left)
                 self.is_holding = True
             else:
                 self.release_mouse()
@@ -570,15 +579,12 @@ class FishingMacro:
         with self.input_lock:
             if not self.enabled.is_set():
                 return
-            if bool(self.config["dry_run"]):
-                print("[DRY RUN] would click to cast")
-            else:
-                if self.cast_point is not None:
-                    self.mouse_controller.position = self.cast_point
-                self.set_holding(False)
-                self.mouse_controller.press(Button.left)
-                time.sleep(float(self.config["cast_click_seconds"]))
-                self.mouse_controller.release(Button.left)
+            if self.cast_point is not None:
+                self.mouse_controller.position = self.cast_point
+            self.set_holding(False)
+            self.mouse_controller.press(Button.left)
+            time.sleep(float(self.config["cast_click_seconds"]))
+            self.mouse_controller.release(Button.left)
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
@@ -764,10 +770,6 @@ class FishingMacro:
             self.enabled.clear()
             print(f"Compra nao configurada. Marque: {', '.join(missing)}.")
             return
-        if bool(self.config["dry_run"]):
-            print("[SIMULACAO] compraria iscas agora")
-            self.casts_since_buy = 0
-            return
         step = float(self.config["bait_step_seconds"])
         amount = max(1, int(self.config["bait_amount"]))
         self.release_mouse()
@@ -801,7 +803,58 @@ class FishingMacro:
         self.casts_since_buy = 0
         print("Compra encerrada; voltando a pescar.")
 
+    def store_button_visible(self, sct: mss.mss) -> bool:
+        x, y = point_to_screen(
+            self.config["bait_points"][FRUIT_POINT], sct.monitors[1]
+        )
+        box = {"left": x - 60, "top": y - 15, "width": 120, "height": 30}
+        return is_store_button(np.asarray(sct.grab(box))[:, :, :3])
+
+    def wait_store_button(self, sct: mss.mss, visible: bool, seconds: float) -> bool:
+        """Wait until the button appears (or disappears); False on timeout."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.store_button_visible(sct) == visible:
+                return True
+            self.wait(0.05)
+        return False
+
+    def store_fruit(self, sct: mss.mss) -> None:
+        """Hold slot 2 and, if it is a fruit, store it and take the rod back."""
+        if FRUIT_POINT not in self.config["bait_points"]:
+            self.enabled.clear()
+            print("Marque o botao Armazenar Frutas na aba Frutas. Macro pausado.")
+            return
+        self.release_mouse()
+        if not self.store_button_visible(sct):
+            self.tap(FRUIT_SLOT)
+            if not self.wait_store_button(sct, True, 0.8):
+                # An empty slot ignores the key. Any other item is put away by
+                # the second press, so the macro never clicks while holding it.
+                self.tap(FRUIT_SLOT)
+                self.wait(0.2)
+                return
+        print("Fruta encontrada; armazenando...")
+        self.wait(0.2)
+        self.click_at(sct, FRUIT_POINT)
+        stored = self.wait_store_button(sct, False, 2.5)
+        self.tap(ROD_SLOT)
+        self.wait(0.6)
+        if stored:
+            print("Fruta armazenada; voltando a pescar.")
+        else:
+            self.fruit_blocked = True
+            print("A fruta nao foi armazenada (armazenamento cheio?). "
+                  "Nao vou tentar de novo ate voce reiniciar com F6.")
+
     def recast(self, sct: mss.mss, starting: bool = False) -> None:
+        if bool(self.config["fruit_enabled"]) and not self.fruit_blocked:
+            try:
+                self.store_fruit(sct)
+            except BuyAborted:
+                print("Armazenamento interrompido; confira se a vara esta na mao.")
+            if not self.enabled.is_set():
+                return
         if bool(self.config["bait_enabled"]):
             due = self.casts_since_buy >= int(self.config["bait_every_casts"])
             if due or (starting and bool(self.config["bait_on_start"])):
@@ -982,14 +1035,6 @@ class FishingMacro:
                 if hold_action is not None:
                     self.set_holding(hold_action)
                 self.log_frame(now, vision, target_y, control_y)
-
-                if bool(self.config["follow_cursor"]):
-                    if not bool(self.config["dry_run"]):
-                        monitor = sct.monitors[1]
-                        cursor_x = round(float(self.config["cursor_x"]) * monitor["width"])
-                        with self.input_lock:
-                            if self.enabled.is_set():
-                                self.mouse_controller.position = (cursor_x, target_y)
             elif (
                 self.last_target_seen is not None
                 and now - self.last_target_seen

@@ -25,9 +25,6 @@
     0.02260416666666667,
     0.31733333333333336
   ],
-  "cursor_x": 0.5591666666666667,
-  "follow_cursor": false,
-  "dry_run": false,
   "hold_rises": true,
   "line_brightness": 205,
   "green_progress_threshold": 0.98,

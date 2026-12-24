@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.2 (em teste)
+MACRO DE PESCA GPO 1.3 (em teste)
 
 INSTALAR
 1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
@@ -15,6 +15,12 @@ PRIMEIRA CONFIGURACAO (Roblox no monitor principal)
 USAR
 Fique ao lado da isca, com a vara na mao. Mouse sobre a agua, F6.
 F6 tambem pausa (inclusive no meio de uma compra).
+
+GUARDAR FRUTAS
+Deixe so a vara na hotbar, no espaco 1. Na aba Frutas, segure uma fruta para o
+botao Armazenar Frutas aparecer, clique em Marcar, passe o mouse sobre ele e
+aperte F9. Antes de cada lancamento o macro aperta 2; se o botao verde
+aparecer, guarda a fruta e volta para a vara (1).
 
 PRIMEIRO TESTE DE COMPRA
 Marque "Comprar tambem ao iniciar", use quantidade 1 e observe.

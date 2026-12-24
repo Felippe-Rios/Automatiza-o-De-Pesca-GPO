@@ -12,12 +12,13 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.2"
+VERSION = "1.3"
 POINT_LABELS = {
     "sim": "Botão Sim",
     "quantidade": "Campo da quantidade (centro)",
     "comprar": "Botão Comprar",
     "cancelar": "Botão Cancelar",
+    engine.FRUIT_POINT: "Botão Armazenar Frutas",
 }
 
 
@@ -60,6 +61,8 @@ class App:
         bait = ttk.Frame(tabs, padding=10)
         tabs.add(fishing, text="Pesca")
         tabs.add(bait, text="Iscas")
+        fruit = ttk.Frame(tabs, padding=10)
+        tabs.add(fruit, text="Frutas")
 
         ttk.Button(fishing, text="Calibrar minigame (F8)", command=self.calibrate).grid(
             row=0, column=0, columnspan=2, sticky="we", pady=2
@@ -75,9 +78,7 @@ class App:
         ttk.Spinbox(fishing, textvariable=self.lead, from_=0, to=0.2, increment=0.01, width=9).grid(
             row=2, column=1, sticky="w"
         )
-        self.follow = self.check(fishing, 3, "Mover o ponteiro junto com a linha", "follow_cursor")
-        self.diagnostics = self.check(fishing, 4, "Salvar imagens do minigame", "save_diagnostics")
-        self.dry = self.check(fishing, 5, "Simulação (não clica)", "dry_run")
+        self.diagnostics = self.check(fishing, 3, "Salvar imagens do minigame", "save_diagnostics")
 
         self.enabled = self.check(bait, 0, "Comprar isca automaticamente", "bait_enabled")
         self.on_start = self.check(bait, 1, "Comprar também ao iniciar", "bait_on_start")
@@ -94,11 +95,21 @@ class App:
             bait, text="Clique em Marcar, passe o mouse sobre o local no jogo e aperte F9."
         ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 4))
         self.point_status: dict[str, ttk.Label] = {}
-        for row, (name, label) in enumerate(POINT_LABELS.items(), 5):
-            ttk.Label(bait, text=label).grid(row=row, column=0, sticky="w")
-            self.point_status[name] = ttk.Label(bait, width=10)
-            self.point_status[name].grid(row=row, column=1, sticky="w")
-            ttk.Button(bait, text="Marcar", command=lambda n=name: self.mark(n)).grid(row=row, column=2)
+        for row, name in enumerate(engine.BAIT_POINTS, 5):
+            self.point_row(bait, row, name)
+
+        self.store_fruits = self.check(
+            fruit, 0, "Guardar frutas automaticamente", "fruit_enabled"
+        )
+        ttk.Label(
+            fruit,
+            text=(
+                "Deixe só a vara na hotbar, no espaço 1. A fruta cai no espaço 2.\n"
+                "Segure uma fruta para o botão aparecer, clique em Marcar,\n"
+                "passe o mouse sobre o botão no jogo e aperte F9."
+            ),
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 4))
+        self.point_row(fruit, 2, engine.FRUIT_POINT)
         self.refresh_points()
 
         self.log = tk.Text(outer, width=62, height=9, state="disabled", font=("Consolas", 9))
@@ -116,6 +127,15 @@ class App:
         self.worker.start()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.poll)
+
+    def point_row(self, frame: ttk.Frame, row: int, name: str) -> None:
+        """One calibration line: label, marked/missing status and button."""
+        ttk.Label(frame, text=POINT_LABELS[name]).grid(row=row, column=0, sticky="w")
+        self.point_status[name] = ttk.Label(frame, width=10)
+        self.point_status[name].grid(row=row, column=1, sticky="w")
+        ttk.Button(frame, text="Marcar", command=lambda: self.mark(name)).grid(
+            row=row, column=2
+        )
 
     def check(self, frame: ttk.Frame, row: int, text: str, key: str) -> tk.BooleanVar:
         variable = tk.BooleanVar(value=bool(self.config[key]))
@@ -139,11 +159,10 @@ class App:
             bait_every_casts=every,
             control_prediction_seconds=lead,
             bar_reference=self.reference.get(),
-            follow_cursor=self.follow.get(),
             save_diagnostics=self.diagnostics.get(),
-            dry_run=self.dry.get(),
             bait_enabled=self.enabled.get(),
             bait_on_start=self.on_start.get(),
+            fruit_enabled=self.store_fruits.get(),
         )
         engine.save_config(self.config)
         return True
