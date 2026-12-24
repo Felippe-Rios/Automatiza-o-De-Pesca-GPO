@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.1 (em teste)
+MACRO DE PESCA GPO 1.2 (em teste)
 
 INSTALAR
 1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
