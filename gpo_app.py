@@ -12,13 +12,19 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.4"
+VERSION = "1.5"
 POINT_LABELS = {
     "sim": "Botão Sim",
     "quantidade": "Campo da quantidade (centro)",
     "comprar": "Botão Comprar",
     "cancelar": "Botão Cancelar",
     engine.FRUIT_POINT: "Botão Armazenar Frutas",
+    engine.MONEY_POINT: "Dinheiro (em cima do número)",
+    "claro": "Botão Claro",
+    "vender_tudo": "Vender Tudo (primeiro peixe)",
+    "aceitar": "Botão Aceitar (confirmação)",
+    "fechar": "X vermelho",
+    "continuar": "Botão ...",
 }
 
 
@@ -110,6 +116,25 @@ class App:
             ),
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 4))
         self.point_row(fruit, 2, engine.FRUIT_POINT)
+
+        sell = ttk.Frame(tabs, padding=10)
+        tabs.add(sell, text="Vender")
+        self.sell = self.check(sell, 0, "Vender peixes automaticamente", "sell_enabled")
+        self.sell_start = self.check(sell, 1, "Vender também ao iniciar", "sell_on_start")
+        self.sell_every = tk.StringVar(value=str(self.config["sell_every_casts"]))
+        ttk.Label(sell, text="Vender a cada (lançamentos):").grid(row=2, column=0, sticky="w")
+        ttk.Spinbox(sell, textvariable=self.sell_every, from_=1, to=999, width=7).grid(
+            row=2, column=1, sticky="w"
+        )
+        ttk.Label(
+            sell,
+            text=(
+                "Fique perto do Comprador de Peixes (tecla T).\n"
+                "Abra cada tela no jogo, clique em Marcar e aperte F9 sobre o botão."
+            ),
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 4))
+        for row, name in enumerate(engine.SELL_POINTS, 4):
+            self.point_row(sell, row, name)
         self.refresh_points()
 
         self.log = tk.Text(outer, width=62, height=9, state="disabled", font=("Consolas", 9))
@@ -148,11 +173,12 @@ class App:
         """Copy the window fields into the settings and save them."""
         try:
             amount, every = int(self.amount.get()), int(self.every.get())
+            sell_every = int(self.sell_every.get())
             lead = float(self.lead.get().replace(",", "."))
-            if amount < 1 or every < 1 or not 0 <= lead <= 0.3:
+            if min(amount, every, sell_every) < 1 or not 0 <= lead <= 0.3:
                 raise ValueError
         except ValueError:
-            print("Confira os números: quantidade e intervalo inteiros, antecipação de 0 a 0,3.")
+            print("Confira os números: quantidade e intervalos inteiros, antecipação de 0 a 0,3.")
             return False
         self.config.update(
             bait_amount=amount,
@@ -163,6 +189,9 @@ class App:
             bait_enabled=self.enabled.get(),
             bait_on_start=self.on_start.get(),
             fruit_enabled=self.store_fruits.get(),
+            sell_enabled=self.sell.get(),
+            sell_on_start=self.sell_start.get(),
+            sell_every_casts=sell_every,
         )
         engine.save_config(self.config)
         return True

@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.4 (em teste)
+MACRO DE PESCA GPO 1.5
 
 INSTALAR
 1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
@@ -21,6 +21,13 @@ Deixe so a vara na hotbar, no espaco 1. Na aba Frutas, segure uma fruta para o
 botao Armazenar Frutas aparecer, clique em Marcar, passe o mouse sobre ele e
 aperte F9. Antes de cada lancamento o macro aperta 2; se o botao verde
 aparecer, guarda a fruta e volta para a vara (1).
+
+VENDER PEIXES
+Fique perto do Comprador de Peixes. Na aba Vender, marque os 6 pontos: o
+numero do seu dinheiro (canto inferior esquerdo), Claro,
+Vender Tudo do primeiro peixe, Aceitar (na confirmacao), X vermelho e o botao "..." do centro.
+ATENCAO: "Vender Tudo" vende todos os peixes da lista, inclusive os raros.
+Com 1,000,000 [MAX] de dinheiro o macro para de vender e continua pescando.
 
 PRIMEIRO TESTE DE COMPRA
 Marque "Comprar tambem ao iniciar", use quantidade 1 e observe.

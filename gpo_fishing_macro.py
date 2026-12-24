@@ -34,10 +34,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "calibrate_key": "<f8>",
     "minigame_area": [0.53, 0.19, 0.145, 0.44],
     "play_area": [0.53, 0.19, 0.09, 0.44],
-    "control_area": [0.57, 0.22, 0.045, 0.40],
     "progress_area": [0.62, 0.24, 0.055, 0.34],
     "hold_rises": True,
-    "line_brightness": 205,
     "green_progress_threshold": 0.98,
     "progress_reset_peak_threshold": 0.75,
     "progress_reset_low_threshold": 0.05,
@@ -61,6 +59,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bait_points": {},
     "bait_step_seconds": 1.2,
     "fruit_enabled": False,
+    "sell_enabled": False,
+    "sell_on_start": False,
+    "sell_every_casts": 50,
+    "sell_step_seconds": 0.6,
+    "money_full_width": 0.086,
     "config_version": 3,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
@@ -73,7 +76,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 # Settings from older versions that no longer exist.
-REMOVED_SETTINGS = ("cursor_x", "follow_cursor", "dry_run")
+REMOVED_SETTINGS = (
+    "cursor_x", "follow_cursor", "dry_run", "control_area", "line_brightness"
+)
 
 
 @dataclass
@@ -296,117 +301,81 @@ def detector_areas(area: list[float]) -> dict[str, Any]:
     left, top, width, height = area
     return {
         "play_area": [left + width * 0.12, top + height * 0.13, width * 0.42, height * 0.74],
-        "control_area": [left + width * 0.17, top + height * 0.13, width * 0.34, height * 0.74],
         "progress_area": [left + width * 0.52, top + height * 0.16, width * 0.28, height * 0.72],
     }
 
 
-def horizontal_bright_line(image: np.ndarray, brightness: int) -> tuple[int | None, int]:
-    """Find the white fish line, ignoring the green line of the progress bar."""
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+def find_tube(image: np.ndarray, min_rows: int) -> int | None:
+    """Center column of the light blue minigame tube, or None without minigame.
 
-    white = (gray >= brightness) & (hsv[:, :, 1] <= 115)
-    mask = np.where(white, 255, 0).astype(np.uint8)
-
-    kernel_width = max(5, min(image.shape[1], round(image.shape[1] * 0.16)))
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1))
-    line_mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-    row_scores = np.count_nonzero(line_mask, axis=1)
-    edge_margin = max(4, round(image.shape[0] * 0.04))
-    if image.shape[0] > edge_margin * 2:
-        # The fish reaches the very top of the bar: skip only the border there.
-        row_scores[:2] = 0
-        row_scores[-edge_margin:] = 0
-    best_y = int(np.argmax(row_scores))
-    score = int(row_scores[best_y])
-    # At night the faded ends of the line get darker, so it looks shorter.
-    minimum = max(16, round(image.shape[1] * 0.25))
-    if score < minimum:
-        return None, score
-    return best_y, score
-
-
-def ui_black_mask(image: np.ndarray) -> np.ndarray:
-    """Pixels with the flat neutral black of the game's bar (about 37,37,37)."""
-    pixels = image.astype(np.int16)
-    spread = pixels.max(axis=2) - pixels.min(axis=2)
-    match = (spread <= 2) & (np.abs(pixels[:, :, 1] - 37) <= 6)
-    return np.where(match, 255, 0).astype(np.uint8)
-
-
-def dark_control_band(
-    image: np.ndarray, target_y: int | None = None, reference: str = "centro"
-) -> int | None:
-    """Locate the control bar: exact UI color first, any dark pixel as fallback."""
-    found = band_position(
-        ui_black_mask(image), target_y, reference, max_fraction=1.0
-    )
-    if found is not None:
-        return found
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    dark = np.where(gray <= 78, 255, 0).astype(np.uint8)
-    return band_position(dark, target_y, reference)
-
-
-def band_position(
-    dark: np.ndarray,
-    target_y: int | None,
-    reference: str,
-    max_fraction: float = 0.75,
-) -> int | None:
-    """Return the top or the center of the best band in a binary mask."""
-    image = dark
-    kernel_width = max(5, min(image.shape[1], round(image.shape[1] * 0.25)))
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1))
-    band_mask = cv2.morphologyEx(dark, cv2.MORPH_OPEN, kernel)
-    row_scores = np.count_nonzero(band_mask, axis=1)
-    edge_margin = max(4, round(image.shape[0] * 0.08))
-    row_scores[:edge_margin] = 0
-    row_scores[-edge_margin:] = 0
-
-    minimum = max(7, round(image.shape[1] * 0.20))
-    active_rows = np.flatnonzero(row_scores >= minimum)
-    if active_rows.size == 0:
+    The blue changes with the time of day, so look for the shape: a narrow
+    blue column with the dark outline on both sides.
+    """
+    blue = tube_blue_mask(image)
+    counts = np.count_nonzero(blue, axis=0)
+    columns = np.flatnonzero(counts >= min_rows)
+    if columns.size == 0:
         return None
+    for group in np.split(columns, np.where(np.diff(columns) > 2)[0] + 1):
+        left, right = int(group[0]), int(group[-1])
+        if not 4 <= right - left + 1 <= 24 or left < 8 or right + 8 >= image.shape[1]:
+            continue
+        center = (left + right) // 2
+        rows = blue[:, center]
+        outline_left = dark_mask(image[:, left - 8 : left])[rows].any(axis=1)
+        outline_right = dark_mask(image[:, right + 1 : right + 9])[rows].any(axis=1)
+        if float(np.mean(outline_left & outline_right)) >= 0.70:
+            return center
+    return None
 
-    split_points = np.where(np.diff(active_rows) > 5)[0] + 1
-    pieces = np.split(active_rows, split_points)
-    # The fish line drawn over the bar can cut it in two: join those halves.
-    max_line_gap = max(12, round(image.shape[0] * 0.06))
-    merged = [pieces[0]]
-    for piece in pieces[1:]:
-        upper_end, lower_start = int(merged[-1][-1]), int(piece[0])
-        if (
-            target_y is not None
-            and lower_start - upper_end <= max_line_gap
-            and upper_end - 3 <= target_y <= lower_start + 3
-        ):
-            merged[-1] = np.concatenate((merged[-1], piece))
+
+def tube_blue_mask(image: np.ndarray) -> np.ndarray:
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    return cv2.inRange(hsv, (84, 90, 225), (104, 205, 255)) > 0
+
+
+def dark_mask(image: np.ndarray) -> np.ndarray:
+    """Neutral near-black of the bar and of the tube outline."""
+    high, low = image.max(axis=2), image.min(axis=2)
+    return (high <= 75) & (high - low <= 16)
+
+
+def find_fish_line(image: np.ndarray, center: int) -> tuple[int | None, int]:
+    """Row of the white line that crosses the whole tube, and its width there."""
+    inside = image[:, max(0, center - 8) : center + 9]
+    white = np.count_nonzero(inside.min(axis=2) >= 200, axis=1)
+    rows = np.flatnonzero(white >= inside.shape[1] * 0.85)
+    if rows.size == 0:
+        return None, int(white.max())
+    runs = np.split(rows, np.where(np.diff(rows) > 1)[0] + 1)
+    best = max(runs, key=lambda run: (len(run) <= 8, int(white[run].sum())))
+    return (int(best[0]) + int(best[-1])) // 2, int(white[best].max())
+
+
+def find_control_bar(image: np.ndarray, center: int, reference: str) -> int | None:
+    """Top or center of the black bar inside the tube."""
+    inside = slice(max(0, center - 3), center + 4)
+    # The bar is a flat neutral gray (about 38); wood and boxes are not.
+    strip = image[:, inside].astype(np.int16)
+    high, low = strip.max(axis=2), strip.min(axis=2)
+    dark = np.mean((high <= 46) & (low >= 30) & (high - low <= 4), axis=1) >= 0.8
+    blue = np.mean(tube_blue_mask(image[:, inside]), axis=1) >= 0.3
+    rows = np.flatnonzero(dark)
+    if rows.size == 0:
+        return None
+    # The fish line or a text drawn over the bar splits it. Pieces with no blue
+    # between them are the same bar.
+    pieces = [[int(rows[0]), int(rows[0])]]
+    for row in rows[1:]:
+        previous = pieces[-1][1]
+        if row - previous <= 24 and not blue[previous + 1 : row].any():
+            pieces[-1][1] = int(row)
         else:
-            merged.append(piece)
-
-    min_height = max(8, round(image.shape[0] * 0.08))
-    max_height = round(image.shape[0] * max_fraction)
-    runs = [
-        run
-        for run in merged
-        if min_height <= int(run[-1]) - int(run[0]) + 1 <= max_height
-    ]
-    if not runs:
+            pieces.append([int(row), int(row)])
+    top, bottom = max(pieces, key=lambda piece: piece[1] - piece[0])
+    if bottom - top + 1 < max(12, image.shape[0] * 0.04):
         return None
-
-    def rank(run: np.ndarray) -> tuple[int, int, int]:
-        top, bottom = int(run[0]), int(run[-1])
-        distance = (
-            0 if target_y is None else max(top - target_y, target_y - bottom, 0)
-        )
-        return (distance, -int(np.max(row_scores[run])), -len(run))
-
-    best = min(runs, key=rank)
-    if reference == "topo":
-        return int(best[0])
-    return (int(best[0]) + int(best[-1])) // 2
+    return top if reference == "topo" else (top + bottom) // 2
 
 
 def green_progress(image: np.ndarray) -> float:
@@ -462,6 +431,14 @@ def alignment_hold_action(
 
 BAIT_POINTS = ("sim", "quantidade", "comprar", "cancelar")
 FRUIT_POINT = "armazenar"
+MONEY_POINT = "dinheiro"
+SELL_POINTS = (
+    MONEY_POINT, "claro", "vender_tudo", "aceitar", "fechar", "continuar"
+)
+MAX_SELL_CLICKS = 80
+# A single remaining fish is centered: its button moves 88 px right at 1080p.
+LAST_FISH = "ultimo_peixe"
+LAST_FISH_SHIFT = 88 / 1080
 ROD_SLOT = "1"
 FRUIT_SLOT = "2"
 
@@ -494,6 +471,77 @@ def has_color(image: np.ndarray, color: str) -> bool:
     else:
         match = ((hue <= 6) | (hue >= 172)) & (sat >= 170) & (val >= 150)
     return int(np.count_nonzero(match)) >= 40
+
+
+def has_letters(image: np.ndarray, minimum: int) -> bool:
+    """True when rows of the crop alternate white/background like letters do.
+
+    Counting the changes works by day and by night, because it does not depend
+    on how dark the see-through button looks.
+    """
+    white = image.min(axis=2) >= 215
+    changes = np.count_nonzero(white[:, 1:] != white[:, :-1], axis=1)
+    return int(np.sort(changes)[-3]) >= minimum
+
+
+def has_dots(image: np.ndarray) -> bool:
+    """True when the crop shows only the three aligned dots of "..."."""
+    white = (image.min(axis=2) >= 215).astype(np.uint8)
+    _count, _labels, stats, centers = cv2.connectedComponentsWithStats(white)
+    dots = [n for n in range(1, len(stats)) if stats[n, cv2.CC_STAT_AREA] >= 8]
+    if len(dots) != 3:
+        return False
+    heights = [int(stats[n, cv2.CC_STAT_HEIGHT]) for n in dots]
+    rows = [float(centers[n][1]) for n in dots]
+    areas = [int(stats[n, cv2.CC_STAT_AREA]) for n in dots]
+    same_size = max(areas) <= 1.5 * min(areas)
+    return same_size and max(heights) <= 10 and max(rows) - min(rows) <= 3
+
+
+def is_accept_button(image: np.ndarray) -> bool:
+    """True when the crop has the pure green of the Aceitar button."""
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    green = (hue >= 52) & (hue <= 68) & (sat >= 200) & (val >= 90)
+    return float(np.mean(green)) >= 0.25
+
+
+def money_text(image: np.ndarray, mark_x: int) -> np.ndarray | None:
+    """Cut out the money number (pale yellow) found at the calibrated column.
+
+    Its digits touch each other, so they cannot be counted one by one: the
+    width of the whole text is what tells "1,000,000 [MAX]" from the rest.
+    """
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    mask = (hue >= 24) & (hue <= 36) & (sat >= 40) & (sat <= 130) & (val >= 215)
+    columns = np.flatnonzero(np.count_nonzero(mask, axis=0) >= 2)
+    if columns.size == 0:
+        return None
+    # The ":" before the number is 8 px away; digits are never that far apart.
+    groups = np.split(columns, np.where(np.diff(columns) > 6)[0] + 1)
+    for index, group in enumerate(groups):
+        first, last = int(group[0]), int(group[-1])
+        if first - 8 <= mark_x <= last + 8:
+            # "[MAX]" comes about 10 px after the number: measure it too.
+            for extra in groups[index + 1 :]:
+                if int(extra[0]) - last > 16:
+                    break
+                last = int(extra[-1])
+            number = mask[:, first : last + 1]
+            rows = np.flatnonzero(number.any(axis=1))
+            if rows[-1] - rows[0] + 1 < 12:
+                return None
+            return number
+    return None
+
+
+def card_changed(before: np.ndarray, after: np.ndarray) -> bool:
+    """True when the first fish card shows another fish, price or amount."""
+    if before.shape != after.shape:
+        return True
+    difference = np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2)
+    return float(np.mean(difference > 60)) >= 0.004
 
 
 def is_store_button(image: np.ndarray) -> bool:
@@ -531,6 +579,8 @@ class FishingMacro:
         self.control_candidate_last_seen: float | None = None
         self.casts_since_buy = 0
         self.fruit_blocked = False
+        self.casts_since_sell = 0
+        self.sell_blocked = False
         self.keys = keyboard.Controller()
         self.closing = threading.Event()
 
@@ -553,6 +603,7 @@ class FishingMacro:
             self.cast_point = tuple(self.mouse_controller.position)
             self.empty_casts = 0
             self.fruit_blocked = False
+            self.sell_blocked = False
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
@@ -598,6 +649,7 @@ class FishingMacro:
             self.state = "WAIT_BITE"
             self.state_time = time.monotonic()
             self.casts_since_buy += 1
+            self.casts_since_sell += 1
 
     def minigame_visible(self, vision: Vision, now: float) -> bool:
         """Require a persistent fish line and control band before reeling."""
@@ -653,63 +705,39 @@ class FishingMacro:
         monitor = sct.monitors[1]
         screen_w = int(monitor["width"])
         screen_h = int(monitor["height"])
-        play_rect = normalized_rect(self.config["play_area"], screen_w, screen_h)
-        control_rect = normalized_rect(self.config["control_area"], screen_w, screen_h)
+        area = normalized_rect(self.config["minigame_area"], screen_w, screen_h)
         progress_rect = normalized_rect(self.config["progress_area"], screen_w, screen_h)
-
-        roi_left = min(play_rect["left"], control_rect["left"], progress_rect["left"])
-        roi_top = min(play_rect["top"], control_rect["top"], progress_rect["top"])
-        roi_right = max(
-            play_rect["left"] + play_rect["width"],
-            control_rect["left"] + control_rect["width"],
-            progress_rect["left"] + progress_rect["width"],
-        )
-        roi_bottom = max(
-            play_rect["top"] + play_rect["height"],
-            control_rect["top"] + control_rect["height"],
-            progress_rect["top"] + progress_rect["height"],
-        )
-        roi = np.asarray(
+        image = np.asarray(
             sct.grab(
                 {
-                    "left": int(monitor.get("left", 0)) + roi_left,
-                    "top": int(monitor.get("top", 0)) + roi_top,
-                    "width": roi_right - roi_left,
-                    "height": roi_bottom - roi_top,
+                    "left": int(monitor.get("left", 0)) + area["left"],
+                    "top": int(monitor.get("top", 0)) + area["top"],
+                    "width": area["width"],
+                    "height": area["height"],
                 }
             )
         )[:, :, :3]
-
-        def crop(rect: dict[str, int]) -> np.ndarray:
-            left = rect["left"] - roi_left
-            top = rect["top"] - roi_top
-            return roi[
-                top : top + rect["height"],
-                left : left + rect["width"],
+        left = max(0, progress_rect["left"] - area["left"])
+        top = max(0, progress_rect["top"] - area["top"])
+        progress = green_progress(
+            image[
+                top : top + progress_rect["height"],
+                left : left + progress_rect["width"],
             ]
+        )
 
-        play = crop(play_rect)
-        control = crop(control_rect)
-        progress_crop = crop(progress_rect)
-        target_y, score = horizontal_bright_line(
-            play, int(self.config["line_brightness"])
-        )
-        screen_target_y = (
-            target_y + play_rect["top"] if target_y is not None else None
-        )
-        control_target_y = (
-            screen_target_y - control_rect["top"]
-            if screen_target_y is not None
-            else None
-        )
-        control_y = dark_control_band(
-            control, control_target_y, str(self.config["bar_reference"])
-        )
-        progress = green_progress(progress_crop)
-
+        # Everything else on screen (people, names, key hints) is ignored: the
+        # line and the bar only count inside the blue tube.
+        center = find_tube(image, round(screen_h * 0.11))
+        if center is None:
+            return Vision(None, None, progress, 0)
+        target_y, score = find_fish_line(image, center)
+        control_y = find_control_bar(image, center, str(self.config["bar_reference"]))
+        if target_y is not None:
+            target_y += area["top"]
         if control_y is not None:
-            control_y += control_rect["top"]
-        return Vision(screen_target_y, control_y, progress, score)
+            control_y += area["top"]
+        return Vision(target_y, control_y, progress, score)
 
     def line_hidden_at_top(
         self, vision: Vision, now: float, screen_h: int
@@ -753,10 +781,18 @@ class FishingMacro:
                 raise BuyAborted
             time.sleep(0.02)
 
+    def screen_point(self, sct: mss.mss, name: str) -> tuple[int, int]:
+        """Pixel position of a calibrated point (or of the last fish button)."""
+        monitor = sct.monitors[1]
+        if name == LAST_FISH:
+            x, y = self.screen_point(sct, "vender_tudo")
+            return x + round(LAST_FISH_SHIFT * monitor["height"]), y
+        return point_to_screen(self.config["bait_points"][name], monitor)
+
     def click_at(self, sct: mss.mss, name: str) -> None:
         if not self.enabled.is_set():
             raise BuyAborted
-        x, y = point_to_screen(self.config["bait_points"][name], sct.monitors[1])
+        x, y = self.screen_point(sct, name)
         self.mouse_controller.position = (x, y)
         nudge_mouse()
         time.sleep(0.15)
@@ -866,6 +902,183 @@ class FishingMacro:
             print("A fruta nao foi armazenada (armazenamento cheio?). "
                   "Nao vou tentar de novo ate voce reiniciar com F6.")
 
+    def grab_near(
+        self, sct: mss.mss, name: str, left: int, top: int, right: int, bottom: int
+    ) -> np.ndarray:
+        """Screenshot of a box around a calibrated point (offsets in pixels)."""
+        x, y = self.screen_point(sct, name)
+        box = {
+            "left": max(0, x + left),
+            "top": max(0, y + top),
+            "width": right - left,
+            "height": bottom - top,
+        }
+        return np.asarray(sct.grab(box))[:, :, :3]
+
+    def sell_step_visible(self, sct: mss.mss, name: str) -> bool:
+        if name == "fechar":
+            return has_color(self.grab_near(sct, name, -20, -15, 20, 15), "vermelho")
+        if name == "aceitar":
+            return is_accept_button(self.grab_near(sct, name, -40, -12, 40, 12))
+        image = self.grab_near(sct, name, -30, -10, 30, 10)
+        if name == "continuar":
+            return has_dots(image)
+        # The fish picture has white parts too, but no letters.
+        return has_letters(image, 7 if name == "claro" else 11)
+
+    def wait_sell_step(
+        self, sct: mss.mss, name: str, visible: bool, seconds: float
+    ) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.sell_step_visible(sct, name) == visible:
+                return True
+            self.wait(0.05)
+        return False
+
+    def read_money(self, sct: mss.mss) -> np.ndarray | None:
+        x, _y = point_to_screen(
+            self.config["bait_points"][MONEY_POINT], sct.monitors[1]
+        )
+        image = self.grab_near(sct, MONEY_POINT, -160, -18, 160, 18)
+        return money_text(image, min(x, 160))
+
+    def money_full(self, sct: mss.mss, number: np.ndarray) -> bool:
+        limit = float(self.config["money_full_width"]) * sct.monitors[1]["height"]
+        return number.shape[1] >= limit
+
+    def find_sell_button(self, sct: mss.mss, seconds: float) -> str | None:
+        """Which Vender Tudo is on screen: first of the list, centered or none."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            for name in ("vender_tudo", LAST_FISH):
+                if self.sell_step_visible(sct, name):
+                    return name
+            self.wait(0.05)
+        return None
+
+    def accept_sale(self, sct: mss.mss) -> None:
+        """Click Aceitar if the confirmation opened, until it closes."""
+        if not self.wait_sell_step(sct, "aceitar", True, 1.5):
+            return
+        for _ in range(3):
+            self.wait(0.15)
+            self.click_at(sct, "aceitar")
+            if self.wait_sell_step(sct, "aceitar", False, 1.5):
+                return
+        self.enabled.clear()
+        print("A confirmacao nao fechou. Macro pausado; confira o ponto Aceitar.")
+        raise BuyAborted
+
+    def sell_listed_fish(self, sct: mss.mss) -> int:
+        """Click the first Vender Tudo until the list is empty."""
+        step = float(self.config["sell_step_seconds"])
+        sold = unchanged = same_money = 0
+        money = self.read_money(sct)
+        for _ in range(MAX_SELL_CLICKS):
+            button = self.find_sell_button(sct, 0.8)
+            if button is None:
+                return sold
+            before = self.grab_near(sct, button, -125, -75, 32, 12)
+            self.click_at(sct, button)
+            self.accept_sale(sct)
+            self.wait(step)
+            if card_changed(
+                before, self.grab_near(sct, button, -125, -75, 32, 12)
+            ):
+                sold += 1
+                unchanged = 0
+                # The game may hide the money here; then only the check made
+                # before opening the shop applies.
+                previous, money = money, self.read_money(sct)
+                if money is not None:
+                    if self.money_full(sct, money):
+                        print("Dinheiro chegou a 1 milhao; parando a venda.")
+                        return sold
+                    same = previous is not None and np.array_equal(previous, money)
+                    same_money = same_money + 1 if same else 0
+                    if same_money >= 2:
+                        print("O dinheiro parou de subir; parando a venda.")
+                        return sold
+            else:
+                unchanged += 1
+                if unchanged >= 4:
+                    break
+        self.sell_blocked = True
+        print("O jogo parou de aceitar a venda. Nao vou vender de novo ate "
+              "voce reiniciar com F6.")
+        return sold
+
+    def save_sale_error(self, sct: mss.mss) -> None:
+        """Keep a picture of the screen to find out why a sale step failed."""
+        folder = ROOT / "diagnostico"
+        folder.mkdir(exist_ok=True)
+        image = np.asarray(sct.grab(sct.monitors[1]))[:, :, :3]
+        cv2.imencode(".png", image)[1].tofile(
+            str(folder / f"venda_{time.strftime('%Y%m%d_%H%M%S')}.png")
+        )
+        for old in sorted(folder.glob("venda_*.png"))[:-5]:
+            old.unlink()
+
+    def sell_fish(self, sct: mss.mss) -> None:
+        points = self.config["bait_points"]
+        missing = [name for name in SELL_POINTS if name not in points]
+        if missing:
+            self.enabled.clear()
+            print(f"Venda nao configurada. Marque: {', '.join(missing)}.")
+            return
+        money = self.read_money(sct)
+        if money is None:
+            self.sell_blocked = True
+            print("Nao consegui ler o dinheiro, entao nao vou vender. Confira o "
+                  "ponto Dinheiro e reinicie com F6.")
+            return
+        if self.money_full(sct, money):
+            self.casts_since_sell = 0
+            print("Dinheiro no maximo (1 milhao); continuando sem vender.")
+            return
+        self.release_mouse()
+        print("Vendendo os peixes...")
+        self.wait(0.8)
+        self.tap("t")
+        if not self.wait_sell_step(sct, "claro", True, 3.0):
+            self.enabled.clear()
+            self.save_sale_error(sct)
+            print("A conversa com o comprador nao abriu. Macro pausado; "
+                  "fique perto dele e confira o ponto Claro.")
+            return
+        for _ in range(3):
+            self.wait(0.4)
+            self.click_at(sct, "claro")
+            opened = self.wait_sell_step(sct, "fechar", True, 2.5)
+            if opened or not self.sell_step_visible(sct, "claro"):
+                break
+        if not opened and not self.wait_sell_step(sct, "fechar", True, 1.5):
+            self.enabled.clear()
+            self.save_sale_error(sct)
+            print("A lista de peixes nao abriu. Macro pausado; confira os pontos.")
+            return
+        self.wait(0.5)
+        sold = self.sell_listed_fish(sct)
+        self.click_at(sct, "fechar")
+        if not self.wait_sell_step(sct, "fechar", False, 2.0):
+            self.enabled.clear()
+            print("A lista de peixes nao fechou. Macro pausado; confira o ponto X.")
+            return
+        for _ in range(3):
+            if not self.wait_sell_step(sct, "continuar", True, 1.5):
+                break
+            self.click_at(sct, "continuar")
+            self.wait(0.6)
+        else:
+            if self.sell_step_visible(sct, "continuar"):
+                self.enabled.clear()
+                print("A conversa nao fechou. Macro pausado; confira o ponto '...'.")
+                return
+        self.casts_since_sell = 0
+        self.wait(0.5)
+        print(f"Venda encerrada ({sold} tipos de peixe); voltando a pescar.")
+
     def recast(self, sct: mss.mss, starting: bool = False) -> None:
         if bool(self.config["fruit_enabled"]) and not self.fruit_blocked:
             try:
@@ -874,6 +1087,15 @@ class FishingMacro:
                 print("Armazenamento interrompido; confira se a vara esta na mao.")
             if not self.enabled.is_set():
                 return
+        if bool(self.config["sell_enabled"]) and not self.sell_blocked:
+            due = self.casts_since_sell >= int(self.config["sell_every_casts"])
+            if due or (starting and bool(self.config["sell_on_start"])):
+                try:
+                    self.sell_fish(sct)
+                except BuyAborted:
+                    print("Venda interrompida; feche a janela do comprador.")
+                if not self.enabled.is_set():
+                    return
         if bool(self.config["bait_enabled"]):
             due = self.casts_since_buy >= int(self.config["bait_every_casts"])
             if due or (starting and bool(self.config["bait_on_start"])):
