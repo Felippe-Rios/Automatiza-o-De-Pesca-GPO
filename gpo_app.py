@@ -12,7 +12,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.3"
+VERSION = "1.4"
 POINT_LABELS = {
     "sim": "Botão Sim",
     "quantidade": "Campo da quantidade (centro)",

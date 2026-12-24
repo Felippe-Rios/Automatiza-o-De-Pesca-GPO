@@ -50,6 +50,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "control_prediction_seconds": 0.06,
     "frame_log": True,
     "dropout_grace_seconds": 0.1,
+    "top_hidden_zone": 0.10,
+    "top_hidden_seconds": 2.0,
     "bar_reference": "topo",
     "save_diagnostics": True,
     "bait_enabled": False,
@@ -313,7 +315,8 @@ def horizontal_bright_line(image: np.ndarray, brightness: int) -> tuple[int | No
     row_scores = np.count_nonzero(line_mask, axis=1)
     edge_margin = max(4, round(image.shape[0] * 0.04))
     if image.shape[0] > edge_margin * 2:
-        row_scores[:edge_margin] = 0
+        # The fish reaches the very top of the bar: skip only the border there.
+        row_scores[:2] = 0
         row_scores[-edge_margin:] = 0
     best_y = int(np.argmax(row_scores))
     score = int(row_scores[best_y])
@@ -708,6 +711,22 @@ class FishingMacro:
             control_y += control_rect["top"]
         return Vision(screen_target_y, control_y, progress, score)
 
+    def line_hidden_at_top(
+        self, vision: Vision, now: float, screen_h: int
+    ) -> bool:
+        """True when the line vanished near the top, under "Segure o clique"."""
+        if (
+            vision.target_y is not None
+            or vision.control_y is None
+            or self.last_target_seen is None
+            or not self.target_history
+            or now - self.last_target_seen > float(self.config["top_hidden_seconds"])
+        ):
+            return False
+        _left, top, _width, height = self.config["play_area"]
+        limit = (top + height * float(self.config["top_hidden_zone"])) * screen_h
+        return self.target_history[-1][1] <= limit
+
     def log_frame(
         self, now: float, vision: Vision, target_y: int, control_y: int
     ) -> None:
@@ -989,6 +1008,11 @@ class FishingMacro:
                     return
             else:
                 self.progress_reset_since = None
+
+            if self.line_hidden_at_top(vision, now, int(sct.monitors[1]["height"])):
+                # The fish is at its highest point, so keep the bar going up.
+                self.set_holding(bool(self.config["hold_rises"]))
+                return
 
             if visible:
                 self.last_target_seen = now
