@@ -52,6 +52,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "alignment_deadband_px": 0,
     "control_prediction_seconds": 0.06,
     "frame_log": True,
+    "dropout_grace_seconds": 0.1,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
     "minigame_lost_seconds": 0.8,
@@ -428,6 +429,7 @@ class FishingMacro:
         self.cast_point: tuple[int, int] | None = None
         self.empty_casts = 0
         self.last_log = 0.0
+        self.log_file = None
         self.target_history: deque[tuple[float, int]] = deque(maxlen=64)
         self.control_history: deque[tuple[float, int]] = deque(maxlen=64)
         self.last_target_seen: float | None = None
@@ -496,6 +498,8 @@ class FishingMacro:
                 self.release_mouse()
 
     def click_cast(self) -> None:
+        if self.log_file is not None:
+            self.log_file.flush()
         with self.input_lock:
             if not self.enabled.is_set():
                 return
@@ -634,15 +638,18 @@ class FishingMacro:
         """Append one REELING frame to a CSV for later diagnosis."""
         if not bool(self.config["frame_log"]):
             return
-        path = ROOT / "gpo_reeling_log.csv"
-        is_new = not path.exists()
-        with path.open("a", encoding="utf-8") as log:
+        if self.log_file is None:
+            path = ROOT / "gpo_reeling_log.csv"
+            is_new = not path.exists()
+            self.log_file = path.open("a", encoding="utf-8")
             if is_new:
-                log.write("time,target_y,control_y,target_pred,control_pred,click\n")
-            log.write(
-                f"{now:.4f},{vision.target_y},{vision.control_y},"
-                f"{target_y},{control_y},{int(self.is_holding)}\n"
-            )
+                self.log_file.write(
+                    "time,target_y,control_y,target_pred,control_pred,click\n"
+                )
+        self.log_file.write(
+            f"{now:.4f},{vision.target_y},{vision.control_y},"
+            f"{target_y},{control_y},{int(self.is_holding)}\n"
+        )
 
     def tick(self, sct: mss.mss) -> None:
         now = time.monotonic()
@@ -749,11 +756,14 @@ class FishingMacro:
             if visible:
                 self.last_target_seen = now
                 if vision.control_y is None:
-                    self.release_mouse()
-                    self.control_history.clear()
                     if self.control_missing_since is None:
                         self.control_missing_since = now
-                    elif now - self.control_missing_since >= float(
+                    if now - self.control_missing_since >= float(
+                        self.config["dropout_grace_seconds"]
+                    ):
+                        self.release_mouse()
+                        self.control_history.clear()
+                    if now - self.control_missing_since >= float(
                         self.config.get(
                             "minigame_end_confirm_seconds",
                             self.config["minigame_lost_seconds"],
@@ -796,7 +806,13 @@ class FishingMacro:
                         with self.input_lock:
                             if self.enabled.is_set():
                                 self.mouse_controller.position = (cursor_x, target_y)
-            elif self.last_target_seen is not None and now - self.last_target_seen >= float(
+            elif (
+                self.last_target_seen is not None
+                and now - self.last_target_seen
+                >= float(self.config["dropout_grace_seconds"])
+            ):
+                self.release_mouse()
+            if not visible and self.last_target_seen is not None and now - self.last_target_seen >= float(
                 self.config.get(
                     "minigame_end_confirm_seconds",
                     self.config["minigame_lost_seconds"],
@@ -865,6 +881,8 @@ class FishingMacro:
             self.enabled.clear()
             self.release_mouse()
             listener.stop()
+            if self.log_file is not None:
+                self.log_file.close()
 
 
 def main() -> int:
@@ -873,6 +891,12 @@ def main() -> int:
     except (OSError, json.JSONDecodeError) as error:
         print(f"Could not read config: {error}", file=sys.stderr)
         return 1
+
+    if sys.platform == "win32":
+        # Without this, short sleeps can last about 15 ms on Windows.
+        import ctypes
+
+        ctypes.windll.winmm.timeBeginPeriod(1)
 
     macro = FishingMacro(config)
     if "--auto-start" in sys.argv[1:]:

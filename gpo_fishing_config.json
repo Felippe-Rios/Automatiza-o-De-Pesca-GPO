@@ -41,6 +41,7 @@
   "alignment_deadband_px": 0,
   "control_prediction_seconds": 0.06,
   "frame_log": true,
+  "dropout_grace_seconds": 0.1,
   "bite_wait_seconds": 12.0,
   "recast_delay_seconds": 0.3,
   "minigame_lost_seconds": 0.8,
