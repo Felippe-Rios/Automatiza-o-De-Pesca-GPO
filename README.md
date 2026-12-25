@@ -1,0 +1,88 @@
+<div align="center">
+  <img src="assets/icone.png" width="88" alt="">
+  <h1>GPO Fishing Macro</h1>
+  <p>Automação de pesca para o Grand Piece Online (Roblox), feita em Python com visão computacional.</p>
+</div>
+
+<p align="center">
+  <img src="imagens/inicio.png" width="720" alt="Tela inicial do programa, com o macro pescando, os contadores e o histórico">
+</p>
+
+O programa olha para a tela, encontra o peixe no minigame de pesca e controla o mouse para mantê-lo dentro da barra. Ele só usa a imagem da tela, o mouse e o teclado: não lê a memória do jogo nem altera os arquivos dele.
+
+> [!WARNING]
+> Macros podem ir contra as regras do Roblox ou do jogo e causar punição na conta. Este é um projeto de estudo, e o uso é por sua conta.
+
+## O que ele faz
+
+- **Pesca sozinho:** lança a vara, espera o peixe morder e joga o minigame.
+- **Compra iscas** a cada quantidade de lançamentos que você escolher.
+- **Guarda frutas** quando uma aparece no inventário.
+- **Vende os peixes** e para quando o dinheiro chega ao limite do jogo. A venda inclui os peixes raros.
+
+Comprar, guardar e vender são opcionais, e cada um pode ser ligado separadamente.
+
+## Telas
+
+| Vender peixes | Comprar iscas |
+|---|---|
+| ![Tela de venda, com as opções e os pontos marcados](imagens/vender.png) | ![Tela de iscas, com a quantidade e os pontos marcados](imagens/iscas.png) |
+
+Na primeira vez, um guia mostra o que marcar na tela do jogo:
+
+<p align="center">
+  <img src="imagens/guia.png" width="360" alt="Primeiro passo do guia, com o que preparar antes de começar">
+</p>
+
+As imagens usam dados de exemplo.
+
+## Como funciona
+
+1. **Captura:** o `mss` fotografa só a área do minigame, várias vezes por segundo.
+2. **Visão:** o OpenCV e o NumPy procuram o tubo azul pela cor e pelo contorno. Dentro dele, acham a linha branca do peixe e a barra preta.
+3. **Previsão:** a velocidade dos últimos 100 ms indica onde o peixe e a barra vão estar logo depois.
+4. **Controle:** o `pynput` segura ou solta o botão do mouse para aproximar a barra do peixe.
+
+O macro roda em uma *thread* separada da janela, para a interface não travar durante a pesca.
+
+### Desafios resolvidos
+
+- **A cor muda com a hora do dia no jogo.** Por isso o tubo é reconhecido também pela forma: uma coluna azul estreita com contorno escuro dos dois lados.
+- **O aviso de tecla do jogo pode cobrir o minigame.** O programa reconhece esse aviso e ajusta a leitura das linhas escurecidas por ele.
+- **Peixes raros têm uma borda animada na loja.** Para saber se a venda deu certo, ele compara só o preço e a quantidade, e não o cartão inteiro.
+
+## Como usar
+
+Você precisa do Windows 10 ou 11, do Roblox no monitor principal e do [Python 3.13](https://www.python.org/downloads/), instalado com a opção **Add Python to PATH**.
+
+1. Baixe o projeto em **Code → Download ZIP** e extraia em uma pasta.
+2. Abra o `instalar.bat` e espere terminar. Ele baixa as bibliotecas e gera o programa.
+3. Abra o `GPO Fishing Macro.exe`, na pasta `dist`, e siga o guia.
+4. Com o mouse sobre a água, aperte **F6** para começar.
+
+| Tecla | O que faz |
+|---|---|
+| **F6** | Inicia ou pausa |
+| **F8** | Marca a área do minigame |
+| **F9** | Marca um ponto na tela |
+
+O [LEIA-ME.txt](LEIA-ME.txt) traz mais detalhes e o que fazer se algo falhar.
+
+## Para quem programa
+
+Para abrir direto do código:
+
+```powershell
+python -m pip install -r requirements.txt
+python gpo_app.py
+```
+
+| Arquivo | Conteúdo |
+|---|---|
+| `gpo_app.py` | Janela, telas e guia da primeira vez |
+| `gpo_fishing_macro.py` | Visão, controle do minigame, compra, frutas e venda |
+| `instalar.bat` | Gera o programa na pasta `dist` |
+| `criar_instalador.bat` | Gera o instalador (precisa do Inno Setup 6) |
+| `ferramentas/` | Scripts que criam os ícones e as imagens desta página |
+
+**Tecnologias:** Python, OpenCV, NumPy, mss, pynput, CustomTkinter, PyInstaller e Inno Setup.
