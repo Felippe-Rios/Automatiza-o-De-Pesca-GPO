@@ -2,6 +2,7 @@
   <img src="assets/icone.png" width="88" alt="">
   <h1>GPO Fishing Macro</h1>
   <p>Automação de pesca para o Grand Piece Online (Roblox), feita em Python com visão computacional.</p>
+  <p><a href="https://github.com/Felippe-Rios/Automatiza-o-De-Pesca-GPO/releases/latest"><b>Baixar o instalador para Windows</b></a></p>
 </div>
 
 <p align="center">
@@ -63,12 +64,14 @@ O macro roda em uma *thread* separada da janela, para a interface não travar du
 
 ## Como usar
 
-Você precisa do Windows 10 ou 11, do Roblox no monitor principal e do [Python 3.13](https://www.python.org/downloads/), instalado com a opção **Add Python to PATH**.
+Você precisa do Windows 10 ou 11 e do Roblox no monitor principal.
 
-1. Baixe o projeto em **Code → Download ZIP** e extraia em uma pasta.
-2. Abra o `instalar.bat` e espere terminar. Ele baixa as bibliotecas e gera o programa.
-3. Abra o `GPO Fishing Macro.exe`, na pasta `dist`, e siga o guia.
+1. Abra a [última versão](https://github.com/Felippe-Rios/Automatiza-o-De-Pesca-GPO/releases/latest) e baixe o arquivo `GPO-Fishing-Setup`.
+2. Abra o arquivo e clique em **Avançar** até o fim. Não precisa instalar o Python.
+3. Abra o programa e siga o guia.
 4. Com o mouse sobre a água, aperte **F6** para começar.
+
+O Windows pode mostrar um aviso, porque o instalador não tem assinatura digital. Se quiser continuar, clique em **Mais informações → Executar assim mesmo**.
 
 | Tecla | O que faz |
 |---|---|
@@ -79,6 +82,8 @@ Você precisa do Windows 10 ou 11, do Roblox no monitor principal e do [Python 3
 O [LEIA-ME.txt](LEIA-ME.txt) traz mais detalhes e o que fazer se algo falhar.
 
 ## Para quem programa
+
+Para gerar o programa você mesmo, instale o [Python 3.13](https://www.python.org/downloads/) com a opção **Add Python to PATH**, baixe o projeto em **Code → Download ZIP** e abra o `instalar.bat`. O programa aparece na pasta `dist`.
 
 Para abrir direto do código:
 
