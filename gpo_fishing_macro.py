@@ -400,12 +400,19 @@ def find_tube(
     return centers[0] if near is None else min(centers, key=lambda x: abs(x - near))
 
 
+# With the screen brightness low, the captured picture gets more contrast. The
+# blue of the tube was measured from 155 to 218 and the gray of the bar from 37
+# to 48; the limits leave some room above that.
+TUBE_MAX_SATURATION = 235
+BAR_MAX_GRAY = 56
+
+
 def tube_blue_mask(image: np.ndarray, shaded: np.ndarray | None = None) -> np.ndarray:
     hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
-    blue = cv2.inRange(hsv, (84, 90, 225), (104, 205, 255)) > 0
+    blue = cv2.inRange(hsv, (84, 90, 225), (104, TUBE_MAX_SATURATION, 255)) > 0
     if shaded is not None and shaded.any():
         # Under a key hint the same blue looks darker and grayer.
-        dim = cv2.inRange(hsv, (92, 55, 160), (116, 205, 255)) > 0
+        dim = cv2.inRange(hsv, (92, 55, 160), (116, TUBE_MAX_SATURATION, 255)) > 0
         blue |= dim & shaded[:, None]
     return blue
 
@@ -454,10 +461,10 @@ def find_bar_rows(
 ) -> tuple[int, int] | None:
     """First and last row of the black bar inside the tube."""
     inside = slice(max(0, center - 3), center + 4)
-    # The bar is a flat neutral gray (about 38); wood and boxes are not.
+    # The bar is a flat neutral gray; wood and boxes are not.
     strip = image[:, inside].astype(np.int16)
     high, low = strip.max(axis=2), strip.min(axis=2)
-    match = (high <= 46) & (low >= 30) & (high - low <= 4)
+    match = (high <= BAR_MAX_GRAY) & (low >= 30) & (high - low <= 4)
     if shaded is not None:
         # Under a key hint the gray goes from about 26 to about 130.
         match |= (high <= 142) & (low >= 18) & (high - low <= 12) & shaded[:, None]

@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.8.1
+MACRO DE PESCA GPO 1.8.2
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
