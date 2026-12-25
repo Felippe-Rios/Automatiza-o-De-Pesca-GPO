@@ -94,8 +94,7 @@ def load_config() -> dict[str, Any]:
         CONFIG_PATH.write_text(
             json.dumps(DEFAULT_CONFIG, indent=2), encoding="utf-8"
         )
-        print(f"Created settings file: {CONFIG_PATH.name}")
-        print("The default screen regions are estimates from the supplied capture.")
+        print("Primeira vez por aqui? Comece calibrando o minigame na tela Pesca.")
 
     user_config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     config = DEFAULT_CONFIG.copy()
@@ -120,7 +119,7 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
     try:
         import tkinter as tk
     except ImportError as error:
-        print(f"Tkinter is unavailable; calibration was not opened: {error}")
+        print(f"Não consegui abrir a calibração: {error}")
         return None
 
     with mss.mss() as sct:
@@ -305,33 +304,88 @@ def detector_areas(area: list[float]) -> dict[str, Any]:
     }
 
 
-def find_tube(image: np.ndarray, min_rows: int) -> int | None:
+def find_key_hint(image: np.ndarray, screen_h: int) -> tuple[int, int, int, int] | None:
+    """Box (left, top, right, bottom) of a key hint, like the T of the buyer.
+
+    The key is drawn as a hollow pure white square, a little taller than wide.
+    """
+    white = cv2.inRange(np.ascontiguousarray(image), (240, 240, 240), (255, 255, 255))
+    _count, _labels, stats, _centers = cv2.connectedComponentsWithStats(white)
+    for left, top, width, height, pixels in stats[1:].tolist():
+        if (
+            0.028 <= width / screen_h <= 0.055
+            and 0.030 <= height / screen_h <= 0.060
+            and 0.75 <= width / height <= 1.05
+            and 0.12 <= pixels / (width * height) <= 0.50
+        ):
+            # A key has two straight sides and is empty next to them.
+            box = white[top : top + height, left : left + width] > 0
+            edge = max(3, round(width * 0.12))
+            sides = box[:, :edge].any(axis=1).mean(), box[:, -edge:].any(axis=1).mean()
+            middle = box[height // 3 : height * 2 // 3]
+            empty = middle[:, edge + 2 : width // 4 + 1].mean()
+            if min(sides) >= 0.6 and empty <= 0.2:
+                return left, top, left + width - 1, top + height - 1
+    return None
+
+
+def hint_rows(hint: tuple[int, int, int, int] | None, rows: int) -> np.ndarray:
+    """Rows shaded by the round background of the key hint."""
+    shaded = np.zeros(rows, dtype=bool)
+    if hint is not None:
+        _left, top, _right, bottom = hint
+        reach = round((bottom - top + 1) * 1.15)
+        middle = (top + bottom) // 2
+        shaded[max(0, middle - reach) : middle + reach + 1] = True
+    return shaded
+
+
+def find_tube(
+    image: np.ndarray,
+    min_rows: int,
+    shaded: np.ndarray | None = None,
+    near: int | None = None,
+) -> int | None:
     """Center column of the light blue minigame tube, or None without minigame.
 
     The blue changes with the time of day, so look for the shape: a narrow
-    blue column with the dark outline on both sides.
+    blue column with the dark outline on both sides. With more than one match,
+    keep the one closest to where the tube was (near).
     """
-    blue = tube_blue_mask(image)
+    if shaded is None:
+        shaded = np.zeros(image.shape[0], dtype=bool)
+    blue = tube_blue_mask(image, shaded)
     counts = np.count_nonzero(blue, axis=0)
     columns = np.flatnonzero(counts >= min_rows)
     if columns.size == 0:
         return None
+    centers = []
     for group in np.split(columns, np.where(np.diff(columns) > 2)[0] + 1):
         left, right = int(group[0]), int(group[-1])
         if not 4 <= right - left + 1 <= 24 or left < 8 or right + 8 >= image.shape[1]:
             continue
         center = (left + right) // 2
-        rows = blue[:, center]
+        # The hint also changes the outline, so check it on the other rows.
+        rows = blue[:, center] & ~shaded
+        if not rows.any():
+            continue
         outline_left = dark_mask(image[:, left - 8 : left])[rows].any(axis=1)
         outline_right = dark_mask(image[:, right + 1 : right + 9])[rows].any(axis=1)
         if float(np.mean(outline_left & outline_right)) >= 0.70:
-            return center
-    return None
+            centers.append(center)
+    if not centers:
+        return None
+    return centers[0] if near is None else min(centers, key=lambda x: abs(x - near))
 
 
-def tube_blue_mask(image: np.ndarray) -> np.ndarray:
+def tube_blue_mask(image: np.ndarray, shaded: np.ndarray | None = None) -> np.ndarray:
     hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
-    return cv2.inRange(hsv, (84, 90, 225), (104, 205, 255)) > 0
+    blue = cv2.inRange(hsv, (84, 90, 225), (104, 205, 255)) > 0
+    if shaded is not None and shaded.any():
+        # Under a key hint the same blue looks darker and grayer.
+        dim = cv2.inRange(hsv, (92, 55, 160), (116, 205, 255)) > 0
+        blue |= dim & shaded[:, None]
+    return blue
 
 
 def dark_mask(image: np.ndarray) -> np.ndarray:
@@ -340,10 +394,31 @@ def dark_mask(image: np.ndarray) -> np.ndarray:
     return (high <= 75) & (high - low <= 16)
 
 
-def find_fish_line(image: np.ndarray, center: int) -> tuple[int | None, int]:
-    """Row of the white line that crosses the whole tube, and its width there."""
+def find_fish_line(
+    image: np.ndarray,
+    center: int,
+    extent: tuple[int, int] | None = None,
+    hint: tuple[int, int, int, int] | None = None,
+) -> tuple[int | None, int]:
+    """Row of the white line that crosses the whole tube, and its width there.
+
+    extent limits the search to the tube, because boxes below it have white
+    borders too. The borders of the key hint are skipped.
+    """
     inside = image[:, max(0, center - 8) : center + 9]
-    white = np.count_nonzero(inside.min(axis=2) >= 200, axis=1)
+    light = inside.min(axis=2)
+    white = np.count_nonzero(light >= 200, axis=1)
+    if hint is not None:
+        left, top, right, bottom = hint
+        shaded = hint_rows(hint, image.shape[0])
+        white[shaded] = np.count_nonzero(light[shaded] >= 170, axis=1)
+        if left <= center + 8 and right >= center - 8:
+            border = max(4, round((bottom - top + 1) * 0.2))
+            white[max(0, top - 1) : top + border] = 0
+            white[bottom - border + 1 : bottom + 2] = 0
+    if extent is not None:
+        white[: max(0, extent[0])] = 0
+        white[max(0, extent[1] + 1) :] = 0
     rows = np.flatnonzero(white >= inside.shape[1] * 0.85)
     if rows.size == 0:
         return None, int(white.max())
@@ -352,14 +427,24 @@ def find_fish_line(image: np.ndarray, center: int) -> tuple[int | None, int]:
     return (int(best[0]) + int(best[-1])) // 2, int(white[best].max())
 
 
-def find_control_bar(image: np.ndarray, center: int, reference: str) -> int | None:
-    """Top or center of the black bar inside the tube."""
+def find_bar_rows(
+    image: np.ndarray, center: int, shaded: np.ndarray | None = None
+) -> tuple[int, int] | None:
+    """First and last row of the black bar inside the tube."""
     inside = slice(max(0, center - 3), center + 4)
     # The bar is a flat neutral gray (about 38); wood and boxes are not.
     strip = image[:, inside].astype(np.int16)
     high, low = strip.max(axis=2), strip.min(axis=2)
-    dark = np.mean((high <= 46) & (low >= 30) & (high - low <= 4), axis=1) >= 0.8
-    blue = np.mean(tube_blue_mask(image[:, inside]), axis=1) >= 0.3
+    match = (high <= 46) & (low >= 30) & (high - low <= 4)
+    if shaded is not None:
+        # Under a key hint the gray goes from about 26 to about 130.
+        match |= (high <= 142) & (low >= 18) & (high - low <= 12) & shaded[:, None]
+    dark = np.mean(match, axis=1) >= 0.8
+    if shaded is not None:
+        # The white side of the key may cover part of the bar: skip its pixels.
+        seen = np.count_nonzero(low < 200, axis=1)
+        dark |= shaded & (seen >= 2) & (np.count_nonzero(match, axis=1) >= seen * 0.6)
+    blue = np.mean(tube_blue_mask(image[:, inside], shaded), axis=1) >= 0.3
     rows = np.flatnonzero(dark)
     if rows.size == 0:
         return None
@@ -375,7 +460,27 @@ def find_control_bar(image: np.ndarray, center: int, reference: str) -> int | No
     top, bottom = max(pieces, key=lambda piece: piece[1] - piece[0])
     if bottom - top + 1 < max(12, image.shape[0] * 0.04):
         return None
-    return top if reference == "topo" else (top + bottom) // 2
+    return top, bottom
+
+
+def find_control_bar(
+    image: np.ndarray, center: int, reference: str, shaded: np.ndarray | None = None
+) -> int | None:
+    """Top or center of the black bar inside the tube."""
+    bar = find_bar_rows(image, center, shaded)
+    if bar is None:
+        return None
+    return bar[0] if reference == "topo" else (bar[0] + bar[1]) // 2
+
+
+def tube_extent(
+    image: np.ndarray, center: int, shaded: np.ndarray | None = None
+) -> tuple[int, int] | None:
+    """First and last row of the tube: its blue plus the black bar."""
+    inside = slice(max(0, center - 3), center + 4)
+    blue = np.mean(tube_blue_mask(image[:, inside], shaded), axis=1) >= 0.3
+    rows = np.flatnonzero(blue).tolist() + list(find_bar_rows(image, center, shaded) or ())
+    return (min(rows) - 12, max(rows) + 12) if rows else None
 
 
 def green_progress(image: np.ndarray) -> float:
@@ -435,7 +540,12 @@ MONEY_POINT = "dinheiro"
 SELL_POINTS = (
     MONEY_POINT, "claro", "vender_tudo", "aceitar", "fechar", "continuar"
 )
-MAX_SELL_CLICKS = 80
+MAX_SELL_CLICKS = 40
+# Parts of a fish card, in pixels from the center of its Vender Tudo button:
+# left, top, right, bottom.
+CARD_BOX = (-125, -75, 40, 12)
+PRICE_BOX = (-27, -72, 40, -48)
+AMOUNT_BOX = (-62, -12, -36, 5)
 # A single remaining fish is centered: its button moves 88 px right at 1080p.
 LAST_FISH = "ultimo_peixe"
 LAST_FISH_SHIFT = 88 / 1080
@@ -536,12 +646,31 @@ def money_text(image: np.ndarray, mark_x: int) -> np.ndarray | None:
     return None
 
 
+def card_text(card: np.ndarray) -> np.ndarray:
+    """Brightness of only the price and the amount written on a fish card.
+
+    Everything else moves: rare fish have an animated rainbow border and the
+    water shows through the card.
+    """
+    left, top, _right, _bottom = CARD_BOX
+    light = np.minimum(card[:, :, 1], card[:, :, 2])
+    parts = [
+        light[y1 - top : y2 - top, x1 - left : x2 - left].ravel()
+        for x1, y1, x2, y2 in (PRICE_BOX, AMOUNT_BOX)
+    ]
+    return np.concatenate(parts)
+
+
 def card_changed(before: np.ndarray, after: np.ndarray) -> bool:
-    """True when the first fish card shows another fish, price or amount."""
+    """True when the card shows another price or another amount."""
     if before.shape != after.shape:
         return True
-    difference = np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2)
-    return float(np.mean(difference > 60)) >= 0.004
+    old, new = card_text(before), card_text(after)
+    # The letters never move, so a new digit turns some points from letter to
+    # background and the other way around. Small changes are just the water.
+    lost = (old >= 215) & (new <= 160)
+    added = (new >= 215) & (old <= 160)
+    return int(np.count_nonzero(lost | added)) >= 6
 
 
 def is_store_button(image: np.ndarray) -> bool:
@@ -581,6 +710,10 @@ class FishingMacro:
         self.fruit_blocked = False
         self.casts_since_sell = 0
         self.sell_blocked = False
+        self.minigames = 0
+        self.tube_x: int | None = None
+        self.line_seen: tuple[float, int] | None = None
+        self.fruits_stored = 0
         self.keys = keyboard.Controller()
         self.closing = threading.Event()
 
@@ -592,7 +725,7 @@ class FishingMacro:
 
     def toggle(self) -> None:
         if self.calibrating.is_set():
-            print("Termine a calibracao primeiro (Enter ou Esc).")
+            print("Termine a calibração primeiro (Enter ou Esc).")
             return
         with self.input_lock:
             if self.enabled.is_set():
@@ -707,6 +840,12 @@ class FishingMacro:
         screen_h = int(monitor["height"])
         area = normalized_rect(self.config["minigame_area"], screen_w, screen_h)
         progress_rect = normalized_rect(self.config["progress_area"], screen_w, screen_h)
+        if self.state == "REELING":
+            # The tube slides sideways during the minigame and may leave the area.
+            extra = round(screen_w * 0.025)
+            right = min(screen_w, area["left"] + area["width"] + extra)
+            area["left"] = max(0, area["left"] - extra)
+            area["width"] = right - area["left"]
         image = np.asarray(
             sct.grab(
                 {
@@ -728,11 +867,28 @@ class FishingMacro:
 
         # Everything else on screen (people, names, key hints) is ignored: the
         # line and the bar only count inside the blue tube.
-        center = find_tube(image, round(screen_h * 0.11))
+        hint = find_key_hint(image, screen_h)
+        shaded = hint_rows(hint, image.shape[0])
+        near = None
+        if self.state == "REELING" and self.tube_x is not None:
+            near = self.tube_x - area["left"]
+        center = find_tube(image, round(screen_h * 0.11), shaded, near)
         if center is None:
             return Vision(None, None, progress, 0)
-        target_y, score = find_fish_line(image, center)
-        control_y = find_control_bar(image, center, str(self.config["bar_reference"]))
+        self.tube_x = center + area["left"]
+        extent = tube_extent(image, center, shaded)
+        target_y, score = find_fish_line(image, center, extent, hint)
+        control_y = find_control_bar(
+            image, center, str(self.config["bar_reference"]), shaded
+        )
+        now = time.monotonic()
+        if target_y is not None:
+            self.line_seen = (now, target_y)
+        elif self.state == "REELING" and hint is not None and self.line_seen is not None:
+            # The line is behind the hint: use the last place it was seen.
+            seen_at, row = self.line_seen
+            if now - seen_at <= float(self.config["top_hidden_seconds"]) and shaded[row]:
+                target_y = row
         if target_y is not None:
             target_y += area["top"]
         if control_y is not None:
@@ -823,7 +979,7 @@ class FishingMacro:
         missing = [name for name in BAIT_POINTS if name not in points]
         if missing:
             self.enabled.clear()
-            print(f"Compra nao configurada. Marque: {', '.join(missing)}.")
+            print(f"Compra não configurada. Marque: {', '.join(missing)}.")
             return
         step = float(self.config["bait_step_seconds"])
         amount = max(1, int(self.config["bait_amount"]))
@@ -838,7 +994,7 @@ class FishingMacro:
         # typed into the game would switch hotbar items.
         if not self.quantity_window_open(sct):
             self.enabled.clear()
-            print("A janela de quantidade nao abriu. Macro pausado; confira os pontos.")
+            print("A janela de quantidade não abriu. Macro pausado; confira os pontos.")
             return
         self.click_at(sct, "quantidade")
         self.wait(0.4)
@@ -850,13 +1006,13 @@ class FishingMacro:
         self.click_at(sct, "comprar")
         self.wait(step)
         if self.quantity_window_open(sct):
-            print("A compra nao foi aceita (inventario cheio?). Cancelando.")
+            print("A compra não foi aceita (inventário cheio?). Cancelando.")
             self.click_at(sct, "cancelar")
             self.wait(step)
         self.click_at(sct, "quantidade")  # center bubble: continue
         self.wait(step)
         self.casts_since_buy = 0
-        print("Compra encerrada; voltando a pescar.")
+        print("Compra encerrada. Voltando a pescar.")
 
     def store_button_visible(self, sct: mss.mss) -> bool:
         x, y = point_to_screen(
@@ -878,7 +1034,7 @@ class FishingMacro:
         """Hold slot 2 and, if it is a fruit, store it and take the rod back."""
         if FRUIT_POINT not in self.config["bait_points"]:
             self.enabled.clear()
-            print("Marque o botao Armazenar Frutas na aba Frutas. Macro pausado.")
+            print("Marque o botão Armazenar Frutas na tela Frutas. Macro pausado.")
             return
         self.release_mouse()
         if not self.store_button_visible(sct):
@@ -889,18 +1045,19 @@ class FishingMacro:
                 self.tap(FRUIT_SLOT)
                 self.wait(0.2)
                 return
-        print("Fruta encontrada; armazenando...")
+        print("Fruta encontrada. Guardando...")
         self.wait(0.2)
         self.click_at(sct, FRUIT_POINT)
         stored = self.wait_store_button(sct, False, 2.5)
         self.tap(ROD_SLOT)
         self.wait(0.6)
         if stored:
-            print("Fruta armazenada; voltando a pescar.")
+            self.fruits_stored += 1
+            print("Fruta guardada. Voltando a pescar.")
         else:
             self.fruit_blocked = True
-            print("A fruta nao foi armazenada (armazenamento cheio?). "
-                  "Nao vou tentar de novo ate voce reiniciar com F6.")
+            print("A fruta não foi guardada (armazenamento cheio?). "
+                  "Não vou tentar de novo até você reiniciar com F6.")
 
     def grab_near(
         self, sct: mss.mss, name: str, left: int, top: int, right: int, bottom: int
@@ -967,47 +1124,66 @@ class FishingMacro:
             if self.wait_sell_step(sct, "aceitar", False, 1.5):
                 return
         self.enabled.clear()
-        print("A confirmacao nao fechou. Macro pausado; confira o ponto Aceitar.")
+        self.save_sale_error(sct)
+        print("A confirmação não fechou. Macro pausado; confira o ponto Aceitar.")
         raise BuyAborted
 
-    def sell_listed_fish(self, sct: mss.mss) -> int:
-        """Click the first Vender Tudo until the list is empty."""
+    def sale_done(self, sct: mss.mss, button: str, before: np.ndarray) -> bool:
+        """Wait until the fish card changes; False if the game refused the sale."""
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            if card_changed(before, self.grab_near(sct, button, *CARD_BOX)):
+                return True
+            money = self.read_money(sct)
+            if money is not None and self.money_full(sct, money):
+                return True  # It was not full before the click, so it sold.
+            self.wait(0.05)
+        return False
+
+    def sell_listed_fish(self, sct: mss.mss) -> tuple[int, bool]:
+        """Click the first Vender Tudo until the list is empty.
+
+        Returns how many were sold and if the game refused the last ones.
+        """
         step = float(self.config["sell_step_seconds"])
-        sold = unchanged = same_money = 0
-        money = self.read_money(sct)
+        sold = refused = same_money = 0
+        done = False
+        last_money = None
+        clicked: list[np.ndarray] = []
         for _ in range(MAX_SELL_CLICKS):
+            # Check before every click: one sale may be enough to fill the money.
+            # The game may hide it here; then the refusals below stop the sale.
+            money = self.read_money(sct)
+            if money is not None:
+                if self.money_full(sct, money):
+                    print("O dinheiro chegou a 1 milhão. Parando a venda.")
+                    return sold, False
+                same = last_money is not None and np.array_equal(last_money, money)
+                same_money = same_money + 1 if same else 0
+                last_money = money
+                if same_money >= 3:
+                    print("O dinheiro parou de subir. Parando a venda.")
+                    return sold, False
             button = self.find_sell_button(sct, 0.8)
             if button is None:
-                return sold
-            before = self.grab_near(sct, button, -125, -75, 32, 12)
+                return sold, False
+            card = self.grab_near(sct, button, *CARD_BOX)
+            if any(not card_changed(old, card) for old in clicked):
+                # A sold fish leaves the list, so seeing its card again means
+                # the game refused. If it looked sold, it was only a warning
+                # drawn over the card.
+                sold -= int(done)
+                refused += 1
+                if refused >= 2:
+                    return sold, True
+            else:
+                clicked.append(card)
             self.click_at(sct, button)
             self.accept_sale(sct)
             self.wait(step)
-            if card_changed(
-                before, self.grab_near(sct, button, -125, -75, 32, 12)
-            ):
-                sold += 1
-                unchanged = 0
-                # The game may hide the money here; then only the check made
-                # before opening the shop applies.
-                previous, money = money, self.read_money(sct)
-                if money is not None:
-                    if self.money_full(sct, money):
-                        print("Dinheiro chegou a 1 milhao; parando a venda.")
-                        return sold
-                    same = previous is not None and np.array_equal(previous, money)
-                    same_money = same_money + 1 if same else 0
-                    if same_money >= 2:
-                        print("O dinheiro parou de subir; parando a venda.")
-                        return sold
-            else:
-                unchanged += 1
-                if unchanged >= 4:
-                    break
-        self.sell_blocked = True
-        print("O jogo parou de aceitar a venda. Nao vou vender de novo ate "
-              "voce reiniciar com F6.")
-        return sold
+            done = self.sale_done(sct, button, card)
+            sold += int(done)
+        return sold, True
 
     def save_sale_error(self, sct: mss.mss) -> None:
         """Keep a picture of the screen to find out why a sale step failed."""
@@ -1025,17 +1201,17 @@ class FishingMacro:
         missing = [name for name in SELL_POINTS if name not in points]
         if missing:
             self.enabled.clear()
-            print(f"Venda nao configurada. Marque: {', '.join(missing)}.")
+            print(f"Venda não configurada. Marque: {', '.join(missing)}.")
             return
         money = self.read_money(sct)
         if money is None:
             self.sell_blocked = True
-            print("Nao consegui ler o dinheiro, entao nao vou vender. Confira o "
+            print("Não consegui ler o dinheiro, então não vou vender. Confira o "
                   "ponto Dinheiro e reinicie com F6.")
             return
         if self.money_full(sct, money):
             self.casts_since_sell = 0
-            print("Dinheiro no maximo (1 milhao); continuando sem vender.")
+            print("Dinheiro no máximo (1 milhão). Continuando sem vender.")
             return
         self.release_mouse()
         print("Vendendo os peixes...")
@@ -1044,7 +1220,7 @@ class FishingMacro:
         if not self.wait_sell_step(sct, "claro", True, 3.0):
             self.enabled.clear()
             self.save_sale_error(sct)
-            print("A conversa com o comprador nao abriu. Macro pausado; "
+            print("A conversa com o comprador não abriu. Macro pausado; "
                   "fique perto dele e confira o ponto Claro.")
             return
         for _ in range(3):
@@ -1056,14 +1232,16 @@ class FishingMacro:
         if not opened and not self.wait_sell_step(sct, "fechar", True, 1.5):
             self.enabled.clear()
             self.save_sale_error(sct)
-            print("A lista de peixes nao abriu. Macro pausado; confira os pontos.")
+            print("A lista de peixes não abriu. Macro pausado; confira os pontos.")
             return
         self.wait(0.5)
-        sold = self.sell_listed_fish(sct)
+        sold, refused = self.sell_listed_fish(sct)
+        if refused:
+            self.save_sale_error(sct)
         self.click_at(sct, "fechar")
         if not self.wait_sell_step(sct, "fechar", False, 2.0):
             self.enabled.clear()
-            print("A lista de peixes nao fechou. Macro pausado; confira o ponto X.")
+            print("A lista de peixes não fechou. Macro pausado; confira o ponto X.")
             return
         for _ in range(3):
             if not self.wait_sell_step(sct, "continuar", True, 1.5):
@@ -1073,18 +1251,25 @@ class FishingMacro:
         else:
             if self.sell_step_visible(sct, "continuar"):
                 self.enabled.clear()
-                print("A conversa nao fechou. Macro pausado; confira o ponto '...'.")
+                print("A conversa não fechou. Macro pausado; confira o ponto '...'.")
                 return
         self.casts_since_sell = 0
         self.wait(0.5)
-        print(f"Venda encerrada ({sold} tipos de peixe); voltando a pescar.")
+        if refused:
+            # With the shop closed the money is visible again.
+            money = self.read_money(sct)
+            if money is not None and self.money_full(sct, money):
+                print("O dinheiro chegou a 1 milhão durante a venda.")
+            else:
+                print("O jogo recusou a venda. Vou tentar de novo na próxima vez.")
+        print(f"Venda encerrada ({sold} tipos de peixe). Voltando a pescar.")
 
     def recast(self, sct: mss.mss, starting: bool = False) -> None:
         if bool(self.config["fruit_enabled"]) and not self.fruit_blocked:
             try:
                 self.store_fruit(sct)
             except BuyAborted:
-                print("Armazenamento interrompido; confira se a vara esta na mao.")
+                print("Armazenamento interrompido. Confira se a vara está na mão.")
             if not self.enabled.is_set():
                 return
         if bool(self.config["sell_enabled"]) and not self.sell_blocked:
@@ -1093,7 +1278,7 @@ class FishingMacro:
                 try:
                     self.sell_fish(sct)
                 except BuyAborted:
-                    print("Venda interrompida; feche a janela do comprador.")
+                    print("Venda interrompida. Feche a janela do comprador.")
                 if not self.enabled.is_set():
                     return
         if bool(self.config["bait_enabled"]):
@@ -1151,6 +1336,7 @@ class FishingMacro:
         if self.state == "READY":
             if minigame_active:
                 self.save_frame(sct)
+                self.minigames += 1
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -1171,6 +1357,7 @@ class FishingMacro:
         if self.state == "WAIT_BITE":
             if minigame_active:
                 self.save_frame(sct)
+                self.minigames += 1
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -1192,9 +1379,9 @@ class FishingMacro:
                 if self.empty_casts >= int(self.config["max_empty_casts"]):
                     self.enabled.clear()
                     self.release_mouse()
-                    print("No fishing minigame detected after repeated casts; paused.")
+                    print("Nenhum peixe mordeu depois de vários lançamentos. Macro pausado.")
                     return
-                print("Sem mordida; lancando de novo.")
+                print("Sem mordida. Lançando de novo.")
                 self.recast(sct)
             return
 
@@ -1226,7 +1413,6 @@ class FishingMacro:
                     self.control_missing_since = None
                     self.progress_peak = 0.0
                     self.progress_reset_since = None
-                    print("Progress reset after a near-complete catch; waiting before the next cast.")
                     return
             else:
                 self.progress_reset_since = None
@@ -1256,7 +1442,6 @@ class FishingMacro:
                         self.state_time = now
                         self.control_missing_since = None
                         self.release_mouse()
-                        print("Control bar disappeared; waiting before the next cast.")
                     return
 
                 self.control_missing_since = None
@@ -1301,12 +1486,11 @@ class FishingMacro:
                 self.progress_reset_since = None
                 self.target_history.clear()
                 self.control_history.clear()
-                print("Fish line disappeared; waiting before the next cast.")
             return
 
         if self.state == "WAIT_END":
             if now - self.state_time >= float(self.config["recast_delay_seconds"]):
-                print("Minigame encerrado; lancando de novo.")
+                print("Minigame encerrado. Lançando de novo.")
                 self.recast(sct)
 
     def run(self) -> None:

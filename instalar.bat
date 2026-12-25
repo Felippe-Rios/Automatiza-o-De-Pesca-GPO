@@ -2,8 +2,8 @@
 cd /d "%~dp0"
 set PY=py
 where py >nul 2>nul || set PY=python
-%PY% -m pip install mss opencv-python numpy pynput pyinstaller || goto erro
-%PY% -m PyInstaller --noconfirm --onefile --windowed --name "GPO Fishing Macro" gpo_app.py || goto erro
+%PY% -m pip install mss opencv-python numpy pynput customtkinter pillow pyinstaller || goto erro
+%PY% -m PyInstaller --noconfirm --onefile --windowed --icon assets\icone.ico --add-data "assets;assets" --collect-data customtkinter --name "GPO Fishing Macro" gpo_app.py || goto erro
 if not exist "dist\gpo_fishing_config.json" copy gpo_fishing_config.json dist\ >nul
 echo.
 echo Pronto. O programa esta na pasta dist.

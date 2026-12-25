@@ -1,41 +1,59 @@
-MACRO DE PESCA GPO 1.5
+MACRO DE PESCA GPO 1.6
 
 INSTALAR
 1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
 2. Extraia o zip numa pasta nova e rode instalar.bat (precisa de internet).
-3. Abra dist\GPO Fishing Macro.exe.
+3. Abra dist\GPO Fishing Macro.exe. Ele leva uns 10 segundos para abrir.
+
+AS TELAS
+Inicio  = ligar, contadores, o que falta marcar e historico
+Pesca   = area do minigame e controle da barra
+Iscas   = compra automatica
+Frutas  = guardar frutas
+Vender  = venda automatica de peixes
+Ajustes = imagens de diagnostico e atalhos
 
 PRIMEIRA CONFIGURACAO (Roblox no monitor principal)
-1. Pesca: com o minigame na tela, F8, ajuste a caixa azul, Enter.
-2. Iscas: para cada item clique em Marcar, passe o mouse sobre o local no
-   jogo e aperte F9. Abra a compra manualmente (tecla E) para ver os botoes.
-   sim = botao Sim | quantidade = campo do meio | comprar | cancelar
-3. Marque "Comprar isca automaticamente" e defina quantidade e intervalo.
+1. Tela Pesca: com o minigame no jogo, aperte F8, ajuste a caixa azul e
+   aperte Enter.
+2. Telas Iscas, Frutas e Vender: ligue so o que quiser usar.
+3. Para cada ponto da Calibracao: clique em Marcar, passe o mouse sobre o
+   lugar certo no jogo e aperte F9. Ele muda de "falta" para "marcado".
+4. Na tela Inicio, cada funcao ligada deve aparecer como "Pronto".
 
 USAR
-Fique ao lado da isca, com a vara na mao. Mouse sobre a agua, F6.
-F6 tambem pausa (inclusive no meio de uma compra).
+Fique ao lado da isca, com a vara na mao. Deixe a janela do macro fora da
+area do minigame e dos botoes do jogo.
+F6: ponha o mouse sobre a agua e aperte. Liga e pausa na hora.
+Botao Iniciar: conta 3 segundos para voce levar o mouse ate a agua.
+Se faltar marcar algum ponto, o macro avisa e abre a tela certa.
+
+COMPRAR ISCAS
+Abra a compra no jogo (tecla E) para ver os botoes e marque os 4 pontos:
+Sim, campo da quantidade, Comprar e Cancelar.
+Primeiro teste: ligue "Comprar tambem ao iniciar", use quantidade 1 e observe.
 
 GUARDAR FRUTAS
-Deixe so a vara na hotbar, no espaco 1. Na aba Frutas, segure uma fruta para o
-botao Armazenar Frutas aparecer, clique em Marcar, passe o mouse sobre ele e
-aperte F9. Antes de cada lancamento o macro aperta 2; se o botao verde
-aparecer, guarda a fruta e volta para a vara (1).
+Deixe so a vara na hotbar, no espaco 1. Segure uma fruta para o botao
+Armazenar Frutas aparecer e marque esse ponto. Antes de cada lancamento o
+macro aperta 2; se o botao verde aparecer, guarda a fruta e volta para a
+vara (1).
 
 VENDER PEIXES
-Fique perto do Comprador de Peixes. Na aba Vender, marque os 6 pontos: o
-numero do seu dinheiro (canto inferior esquerdo), Claro,
-Vender Tudo do primeiro peixe, Aceitar (na confirmacao), X vermelho e o botao "..." do centro.
+Fique perto do Comprador de Peixes (tecla T) e marque os 6 pontos: o numero
+do seu dinheiro (canto inferior esquerdo), Claro, Vender Tudo do primeiro
+peixe, Aceitar (na confirmacao), X vermelho e o botao "..." do centro.
 ATENCAO: "Vender Tudo" vende todos os peixes da lista, inclusive os raros.
-Com 1,000,000 [MAX] de dinheiro o macro para de vender e continua pescando.
+Com 1 milhao de dinheiro o macro para de vender e continua pescando. Se o
+dinheiro encher no meio da venda, ele tenta mais algumas vezes, fecha a loja
+e volta a pescar.
 
-PRIMEIRO TESTE DE COMPRA
-Marque "Comprar tambem ao iniciar", use quantidade 1 e observe.
-
-AJUSTES
-"Seguir a barra preta pelo": centro (como antes) ou topo. Use topo se a parte
-de baixo da barra preta nunca sai do fundo.
+AJUSTES DA BARRA (tela Pesca)
+"Seguir a barra pelo": use centro. Troque para topo so se a parte de baixo
+da barra preta nunca sair do fundo.
+"Antecipacao": aumente um pouco se a barra passar do ponto.
 
 SE FALHAR
-Envie imagens da pasta dist\diagnostico (principalmente de noite) e o
-arquivo dist\gpo_reeling_log.csv.
+Na tela Ajustes, "Abrir pasta" mostra as imagens de diagnostico. Envie essas
+imagens, o historico da tela Inicio e o arquivo dist\gpo_reeling_log.csv.
+As imagens "venda_" mostram a tela inteira: confira antes de enviar.
