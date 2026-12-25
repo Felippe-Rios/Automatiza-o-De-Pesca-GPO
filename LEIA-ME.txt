@@ -1,17 +1,21 @@
 MACRO DE PESCA GPO 1.8.1
 
-INSTALAR (Windows 10 ou 11)
-1. Baixe o GPO-Fishing-Setup em:
-   https://github.com/Felippe-Rios/Automatiza-o-De-Pesca-GPO/releases
-2. Abra o arquivo e clique em Avancar ate o fim. Nao precisa de Python.
-3. O macro abre no final e fica no menu Iniciar e na area de trabalho.
+INSTALAR COM O INSTALADOR (Windows 10 ou 11)
+1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
+   Python.
+2. O macro abre no final e fica no menu Iniciar e na area de trabalho.
 
 O Windows pode mostrar "O Windows protegeu o computador", porque o programa
-nao tem assinatura digital (e paga). Confira se baixou da pagina acima e
-clique em Mais informacoes, Executar assim mesmo.
+nao tem assinatura digital (e paga). Se voce confia em quem enviou, clique em
+Mais informacoes, Executar assim mesmo.
 
 Para atualizar, feche o macro e rode o instalador novo: os pontos marcados
 continuam. Para remover: Configuracoes do Windows, Aplicativos.
+
+INSTALAR PELO CODIGO DO GITHUB
+1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
+2. Extraia o zip numa pasta nova e rode instalar.bat (precisa de internet).
+3. Abra dist\GPO Fishing Macro.exe.
 
 AVISO: macros podem ir contra as regras do Roblox ou do jogo e causar
 punicao na conta. O uso e por sua conta.
