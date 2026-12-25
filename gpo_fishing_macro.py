@@ -7,6 +7,7 @@ does not inspect, modify, or inject into the Roblox process.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -22,12 +23,28 @@ from pynput import keyboard, mouse
 from pynput.mouse import Button
 
 
-ROOT = (
-    Path(sys.executable).resolve().parent
-    if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent
-)
-CONFIG_PATH = ROOT / "gpo_fishing_config.json"
+CONFIG_NAME = "gpo_fishing_config.json"
+
+
+def data_folder(program: Path, frozen: bool) -> Path:
+    """Where the settings, the pictures and the log are kept.
+
+    The installed program uses a folder of its own in AppData, so an update
+    never erases the settings. With a settings file beside the program, as in
+    older versions, everything stays there.
+    """
+    if not frozen or (program / CONFIG_NAME).exists():
+        return program
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    folder = base / "GPO Fishing Macro"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+FROZEN = bool(getattr(sys, "frozen", False))
+ROOT = data_folder(Path(sys.executable if FROZEN else __file__).resolve().parent, FROZEN)
+CONFIG_PATH = ROOT / CONFIG_NAME
+MAX_LOG_BYTES = 5_000_000
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "toggle_key": "<f6>",
@@ -924,6 +941,9 @@ class FishingMacro:
             return
         if self.log_file is None:
             path = ROOT / "gpo_reeling_log.csv"
+            if path.exists() and path.stat().st_size > MAX_LOG_BYTES:
+                # Start over, keeping only the previous file.
+                path.replace(ROOT / "gpo_reeling_log_antigo.csv")
             is_new = not path.exists()
             self.log_file = path.open("a", encoding="utf-8")
             if is_new:

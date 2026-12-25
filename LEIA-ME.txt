@@ -1,9 +1,20 @@
-MACRO DE PESCA GPO 1.7
+MACRO DE PESCA GPO 1.8
 
-INSTALAR
-1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
-2. Extraia o zip numa pasta nova e rode instalar.bat (precisa de internet).
-3. Abra dist\GPO Fishing Macro.exe. Ele leva uns 10 segundos para abrir.
+INSTALAR (Windows 10 ou 11)
+1. Baixe o GPO-Fishing-Setup em:
+   https://github.com/Felippe-Rios/Automatiza-o-De-Pesca-GPO/releases
+2. Abra o arquivo e clique em Avancar ate o fim. Nao precisa de Python.
+3. O macro abre no final e fica no menu Iniciar e na area de trabalho.
+
+O Windows pode mostrar "O Windows protegeu o computador", porque o programa
+nao tem assinatura digital (e paga). Confira se baixou da pagina acima e
+clique em Mais informacoes, Executar assim mesmo.
+
+Para atualizar, feche o macro e rode o instalador novo: os pontos marcados
+continuam. Para remover: Configuracoes do Windows, Aplicativos.
+
+AVISO: macros podem ir contra as regras do Roblox ou do jogo e causar
+punicao na conta. O uso e por sua conta.
 
 AS TELAS
 Inicio  = ligar, contadores, o que falta marcar e historico
@@ -58,6 +69,12 @@ da barra preta nunca sair do fundo.
 "Antecipacao": aumente um pouco se a barra passar do ponto.
 
 SE FALHAR
-Na tela Ajustes, "Abrir pasta" mostra as imagens de diagnostico. Envie essas
-imagens, o historico da tela Inicio e o arquivo dist\gpo_reeling_log.csv.
+Na tela Ajustes, "Abrir pasta" mostra o registro (gpo_reeling_log.csv) e a
+pasta diagnostico, com as imagens. Envie os dois e o historico da tela Inicio.
 As imagens "venda_" mostram a tela inteira: confira antes de enviar.
+
+PARA QUEM PROGRAMA
+instalar.bat          = gera o programa em dist, a partir do codigo (Python 3)
+criar_instalador.bat  = gera o instalador (Python 3 e Inno Setup 6)
+Com um gpo_fishing_config.json ao lado do programa, ele usa essa pasta. Sem
+ele, usa %LOCALAPPDATA%\GPO Fishing Macro.

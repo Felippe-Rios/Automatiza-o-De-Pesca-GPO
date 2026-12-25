@@ -17,7 +17,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.7"
+VERSION = "1.8"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
@@ -797,9 +797,7 @@ class App:
             self.guide.draw()
 
     def open_folder(self) -> None:
-        folder = engine.ROOT / "diagnostico"
-        folder.mkdir(exist_ok=True)
-        os.startfile(folder)
+        os.startfile(engine.ROOT)
 
     # ---- Atualização da tela ----
 
@@ -874,10 +872,29 @@ class App:
         self.root.destroy()
 
 
+def already_open() -> bool:
+    """True when another window of the macro is running.
+
+    Two of them would answer the same keys and fight for the mouse. Windows
+    keeps the name reserved until the program closes; the installer uses the
+    same name to ask to close the macro before an update.
+    """
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW(None, False, "GPOFishingMacro")
+    return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+
+
 def main() -> None:
     if sys.platform == "win32":
         import ctypes
 
+        if already_open():
+            ctypes.windll.user32.MessageBoxW(
+                None, "O macro já está aberto.", "GPO Fishing Macro", 0x40
+            )
+            return
         # Same pixel coordinates for the window, the capture and the mouse.
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
         ctypes.windll.winmm.timeBeginPeriod(1)
