@@ -17,9 +17,10 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.6"
+VERSION = "1.7"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
+WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
 
 # Cores do tema.
 BACK, SIDE, CARD, LINE = "#0d1b2a", "#0a1521", "#14273a", "#27425a"
@@ -48,6 +49,28 @@ POINT_LABELS = {
     "fechar": "X vermelho",
     "continuar": "Botão ...",
 }
+# How to make each place show up in the game, for the first use guide.
+POINT_HELP = {
+    "sim": "Fique ao lado da isca e aperte E no jogo. O botão Sim aparece embaixo.",
+    "quantidade": "Clique em Sim no jogo. O campo para digitar a quantidade "
+    "aparece no meio, embaixo.",
+    "comprar": "Na mesma janela, o botão Comprar fica à esquerda.",
+    "cancelar": "Na mesma janela, o botão Cancelar fica à direita. Depois de "
+    "marcar, clique nele para fechar a compra.",
+    engine.FRUIT_POINT: "Segure uma fruta no jogo. O botão verde aparece embaixo. "
+    "Se não tiver uma fruta agora, pule este passo e marque depois.",
+    engine.MONEY_POINT: "Fica no canto inferior esquerdo do jogo. Aponte para o "
+    "meio do número.",
+    "claro": "Fique perto do Comprador de Peixes e aperte T. O botão Claro "
+    "aparece embaixo.",
+    "vender_tudo": "Clique em Claro no jogo. Na lista, aponte para o Vender Tudo "
+    "do primeiro peixe. Tenha pelo menos 2 tipos de peixe.",
+    "aceitar": "Clique no Vender Tudo do primeiro peixe. Aponte para o Aceitar "
+    "verde. Depois de marcar, clique em Rejeitar para não vender.",
+    "fechar": "É o X vermelho no canto da lista de peixes.",
+    "continuar": "Clique no X vermelho. O botão com três pontos aparece embaixo, "
+    "no meio. Depois de marcar, clique nele para sair.",
+}
 
 
 class QueueWriter:
@@ -63,6 +86,223 @@ class QueueWriter:
         pass
 
 
+class Guide:
+    """Step by step of the first use, in a small window beside the game."""
+
+    CHOICES = (
+        (
+            "iscas", "Comprar iscas",
+            "Fique ao lado da compra de iscas: o aviso da\n"
+            "tecla E precisa aparecer no jogo.\n"
+            "Tenha dinheiro para as iscas.",
+        ),
+        (
+            "frutas", "Guardar frutas",
+            "Deixe só a vara na hotbar, no espaço 1.\n"
+            "O espaço 2 fica vazio: é onde a fruta aparece.",
+        ),
+        (
+            "vender", "Vender peixes",
+            "Fique perto do Comprador de Peixes: o aviso\n"
+            "da tecla T precisa aparecer no jogo.\n"
+            "Vende TODOS os peixes, inclusive os raros.",
+        ),
+    )
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self.index = 0
+        self.steps: list[str] = []
+        self.frame = ctk.CTkFrame(app.root, fg_color=BACK, corner_radius=0)
+        self.frame.place(x=0, y=0, relwidth=1, relheight=1)
+        self.frame.lift()
+        app.root.geometry(GUIDE_SIZE)
+        app.root.geometry("+0+100")
+        app.root.attributes("-topmost", True)
+        self.plan()
+        self.draw()
+
+    def plan(self) -> None:
+        """List the steps; only the chosen features ask for their points."""
+        self.steps = ["bem-vindo", "area", "escolha"]
+        for _name, (on, needed) in self.app.needed_points().items():
+            if on:
+                self.steps.extend(needed)
+        self.steps.append("fim")
+
+    def done(self, step: str) -> bool:
+        if step == "area":
+            return bool(self.app.config["area_calibrated"])
+        return step in self.app.config["bait_points"]
+
+    # ---- Desenho ----
+
+    def text(self, words: str, font: ctk.CTkFont, color: str, space: int = 8) -> ctk.CTkLabel:
+        label = ctk.CTkLabel(
+            self.body, text=words, font=font, text_color=color,
+            justify="left", anchor="w", wraplength=380,
+        )
+        label.pack(fill="x", pady=(0, space))
+        return label
+
+    def draw(self) -> None:
+        app = self.app
+        step = self.steps[self.index]
+        app.marking = step if step in POINT_LABELS else None
+        for child in self.frame.winfo_children():
+            child.destroy()
+        bar = ctk.CTkProgressBar(
+            self.frame, height=6, corner_radius=3, fg_color=CARD, progress_color=CYAN
+        )
+        bar.set(self.index / (len(self.steps) - 1))
+        bar.pack(fill="x", padx=24, pady=(18, 4))
+        ctk.CTkLabel(
+            self.frame, text=f"Passo {self.index + 1} de {len(self.steps)}",
+            font=app.small, text_color=MUTED,
+        ).pack(anchor="w", padx=24)
+
+        buttons = ctk.CTkFrame(self.frame, fg_color="transparent")
+        buttons.pack(side="bottom", fill="x", padx=24, pady=18)
+        self.next = app.button(buttons, "", self.forward, main=True, width=140)
+        self.next.pack(side="right")
+        if self.index == 0:
+            app.button(buttons, "Pular guia", self.finish, width=100).pack(side="left")
+        else:
+            app.button(buttons, "Voltar", self.back).pack(side="left")
+        self.note = ctk.CTkLabel(
+            self.frame, text="", font=app.small, text_color=AMBER, height=34,
+            justify="left", anchor="w", wraplength=380,
+        )
+        self.note.pack(side="bottom", fill="x", padx=24)
+        self.body = ctk.CTkFrame(self.frame, fg_color="transparent")
+        self.body.pack(fill="both", expand=True, padx=24, pady=(6, 0))
+
+        if step == "bem-vindo":
+            self.draw_welcome()
+        elif step == "area":
+            self.draw_area()
+        elif step == "escolha":
+            self.draw_choices()
+        elif step == "fim":
+            self.draw_end()
+        else:
+            self.draw_point(step)
+
+    def draw_welcome(self) -> None:
+        app = self.app
+        self.text("Vamos preparar o macro", app.title, TEXT)
+        self.text(
+            "Você vai mostrar ao macro onde ficam as coisas na tela. "
+            "É só na primeira vez e leva poucos minutos.", app.font, TEXT, 12)
+        self.text("Antes de começar:", app.strong, TEXT, 4)
+        self.text(
+            "1. Abra o Roblox no monitor principal, em tela cheia.\n"
+            "2. Fique ao lado da água, com a vara na mão e a isca selecionada.\n"
+            "3. Escolha um lugar com a compra de iscas à sua esquerda e o "
+            "Comprador de Peixes à sua direita. Assim o macro compra e vende "
+            "sem sair do lugar.\n"
+            "4. Se esta janela atrapalhar, arraste para outro canto.", app.font, TEXT, 12)
+        self.text(
+            "Macros podem ir contra as regras do jogo. O uso é por sua conta.",
+            app.small, AMBER)
+        self.next.configure(text="Começar")
+
+    def draw_status(self, done: str, missing: str) -> None:
+        ok = self.done(self.steps[self.index])
+        self.text(done if ok else missing, self.app.strong, GREEN if ok else AMBER)
+        self.next.configure(text="Próximo" if ok else "Pular este passo")
+
+    def draw_area(self) -> None:
+        app = self.app
+        self.text("Onde fica o minigame", app.title, TEXT)
+        self.text(
+            "1. Lance a vara no jogo e espere o peixe morder.\n"
+            "2. Quando o tubo azul aparecer, aperte F8.\n"
+            "3. Arraste a caixa azul até cobrir o tubo azul e a barra "
+            "verde ao lado, com uma folga em volta.\n"
+            "4. Aperte Enter para salvar.", app.font, TEXT, 8)
+        self.text(
+            "O minigame é rápido. Se ele acabar antes, ajuste mesmo assim ou "
+            "aperte Esc e tente no próximo peixe.", app.small, MUTED, 12)
+        self.draw_status("Área marcada", "Falta marcar a área")
+
+    def draw_choices(self) -> None:
+        app = self.app
+        self.text("O que o macro deve fazer?", app.title, TEXT)
+        self.text(
+            "Ele sempre pesca sozinho. Ligue só os extras que quiser e veja o "
+            "que cada um precisa para funcionar.", app.font, TEXT)
+        variables = {"iscas": app.enabled, "frutas": app.store_fruits, "vender": app.sell}
+        card = app.card(self.body)
+        for name, title, hint in self.CHOICES:
+            app.switch(app.row(card, title, hint), variables[name])
+        self.next.configure(text="Próximo")
+
+    def draw_point(self, step: str) -> None:
+        app = self.app
+        group = next(
+            name for name, (_on, needed) in app.needed_points().items() if step in needed
+        )
+        needed = app.needed_points()[group][1]
+        self.text(
+            f"{PAGES[group]}: ponto {needed.index(step) + 1} de {len(needed)}",
+            app.small, CYAN, 0)
+        self.text(POINT_LABELS[step], app.title, TEXT)
+        self.text(POINT_HELP[step], app.font, TEXT, 12)
+        self.text("Passe o mouse em cima, sem clicar, e aperte F9.", app.strong, TEXT, 12)
+        self.draw_status("Marcado. F9 marca de novo.", "Esperando o F9")
+
+    def draw_end(self) -> None:
+        app = self.app
+        missing = [step for step in self.steps[1:-1] if step != "escolha" and not self.done(step)]
+        if missing:
+            self.text("Quase pronto", app.title, TEXT)
+            names = [POINT_LABELS.get(step, "Área do minigame") for step in missing]
+            self.text("Ainda falta marcar:\n" + "\n".join(f"- {name}" for name in names[:6]),
+                      app.font, AMBER)
+            self.text("Volte agora ou marque depois, no menu ao lado.", app.font, TEXT)
+        else:
+            self.text("Tudo pronto!", app.title, GREEN)
+            self.text(
+                "1. Fique ao lado da água, com a vara na mão e a isca selecionada.\n"
+                "2. Coloque o mouse sobre a água.\n"
+                "3. Aperte F6 para começar. F6 também pausa.", app.font, TEXT, 12)
+            self.text(
+                "Fique por perto na primeira vez, para ver se tudo funciona.",
+                app.font, TEXT)
+        self.text("Para rever este guia: tela Ajustes.", app.small, MUTED)
+        self.next.configure(text="Concluir")
+
+    # ---- Ações ----
+
+    def forward(self) -> None:
+        step = self.steps[self.index]
+        if step == "fim":
+            self.finish()
+            return
+        self.index += 1
+        if step == "escolha":
+            self.plan()
+            # After closing in the middle, go on from the first missing point.
+            for index in range(self.index, len(self.steps) - 1):
+                if not self.done(self.steps[index]):
+                    self.index = index
+                    break
+        self.draw()
+
+    def back(self) -> None:
+        self.index -= 1
+        self.draw()
+
+    def point_saved(self, name: str) -> None:
+        """F9 worked: go to the next step without needing the mouse."""
+        if self.steps[self.index] == name:
+            self.forward()
+
+    def finish(self) -> None:
+        self.app.close_guide()
+
+
 class App:
     def __init__(self, root: ctk.CTk) -> None:
         self.root = root
@@ -76,11 +316,12 @@ class App:
         self.running_total = 0.0
         self.page = "inicio"
         self.last_message = ""
+        self.guide: Guide | None = None
         self.point_status: dict[str, ctk.CTkLabel] = {}
         self.point_buttons: dict[str, ctk.CTkButton] = {}
 
         root.title(f"GPO Fishing Macro {VERSION}")
-        root.geometry("760x560")
+        root.geometry(WINDOW_SIZE)
         root.resizable(False, False)
         root.configure(fg_color=BACK)
         if (ASSETS / "icone.ico").exists():
@@ -111,6 +352,8 @@ class App:
             variable.trace_add("write", lambda *_: self.refresh_ready())
         self.refresh_points()
         self.show("inicio")
+        if not self.config["setup_done"]:
+            self.open_guide()
 
         self.hotkeys = keyboard.GlobalHotKeys(
             {
@@ -171,12 +414,15 @@ class App:
 
     def check(self, card: ctk.CTkFrame, text: str, key: str, hint: str = "") -> tk.BooleanVar:
         variable = tk.BooleanVar(value=bool(self.config[key]))
+        self.switch(self.row(card, text, hint), variable)
+        return variable
+
+    def switch(self, row: ctk.CTkFrame, variable: tk.BooleanVar) -> None:
         ctk.CTkSwitch(
-            self.row(card, text, hint), text="", variable=variable, width=36,
+            row, text="", variable=variable, width=36,
             progress_color=CYAN, fg_color="#3a5b75", button_color="#ffffff",
             button_hover_color="#ffffff",
         ).pack(side="right")
-        return variable
 
     def number(self, card: ctk.CTkFrame, text: str, key: str, hint: str = "") -> tk.StringVar:
         variable = tk.StringVar(value=str(self.config[key]))
@@ -304,7 +550,10 @@ class App:
     def build_bait(self) -> None:
         page = self.pages["iscas"]
         card = self.card(page)
-        self.enabled = self.check(card, "Comprar iscas automaticamente", "bait_enabled")
+        self.enabled = self.check(
+            card, "Comprar iscas automaticamente", "bait_enabled",
+            "Fique ao lado da compra de iscas, com o aviso da tecla E aparecendo.",
+        )
         self.on_start = self.check(card, "Comprar também ao iniciar", "bait_on_start")
         self.amount = self.number(card, "Quantidade por compra", "bait_amount")
         self.every = self.number(card, "Comprar a cada (lançamentos)", "bait_every_casts")
@@ -331,6 +580,7 @@ class App:
         card = self.card(page)
         self.sell = self.check(
             card, "Vender peixes automaticamente", "sell_enabled",
+            "Fique perto do Comprador, com o aviso da tecla T aparecendo.\n"
             "Vende todos, inclusive os raros. Para com 1 milhão de dinheiro.",
         )
         self.sell_start = self.check(card, "Vender também ao iniciar", "sell_on_start")
@@ -343,6 +593,13 @@ class App:
 
     def build_settings(self) -> None:
         page = self.pages["ajustes"]
+        self.button(
+            self.row(
+                self.card(page), "Passo a passo",
+                "Mostra de novo o guia da primeira vez. Nada é apagado.",
+            ),
+            "Abrir guia", self.open_guide, width=110,
+        ).pack(side="right")
         card = self.card(page, "Diagnóstico")
         self.diagnostics = self.check(
             card, "Salvar imagens do minigame", "save_diagnostics",
@@ -401,17 +658,41 @@ class App:
         engine.save_config(self.config)
         return True
 
+    def needed_points(self) -> dict[str, tuple[bool, tuple[str, ...]]]:
+        """For each optional feature: is it on, and which points it uses."""
+        return {
+            "iscas": (self.enabled.get(), engine.BAIT_POINTS),
+            "frutas": (self.store_fruits.get(), (engine.FRUIT_POINT,)),
+            "vender": (self.sell.get(), engine.SELL_POINTS),
+        }
+
     def features(self) -> dict[str, tuple[bool, list[str]]]:
         """For each optional feature: is it on, and which points are missing."""
         done = self.config["bait_points"]
         return {
-            name: (variable.get(), [point for point in needed if point not in done])
-            for name, variable, needed in (
-                ("iscas", self.enabled, engine.BAIT_POINTS),
-                ("frutas", self.store_fruits, (engine.FRUIT_POINT,)),
-                ("vender", self.sell, engine.SELL_POINTS),
-            )
+            name: (on, [point for point in needed if point not in done])
+            for name, (on, needed) in self.needed_points().items()
         }
+
+    def open_guide(self) -> None:
+        if self.guide is None:
+            self.cancel_countdown()
+            if self.macro.enabled.is_set():
+                self.macro.toggle()
+            self.guide = Guide(self)
+
+    def close_guide(self) -> None:
+        """Back to the normal window; the guide does not open by itself again."""
+        guide, self.guide = self.guide, None
+        self.marking = None
+        self.config["setup_done"] = True
+        engine.save_config(self.config)
+        self.apply()
+        guide.frame.destroy()
+        self.root.attributes("-topmost", False)
+        self.root.geometry(WINDOW_SIZE)
+        self.refresh_points()
+        self.show("inicio")
 
     def refresh_ready(self) -> None:
         for name, (on, missing) in self.features().items():
@@ -465,6 +746,9 @@ class App:
 
     def toggle(self) -> None:
         self.cancel_countdown()
+        if self.guide is not None:
+            self.guide.note.configure(text="Termine ou pule o guia antes de ligar o macro.")
+            return
         if self.macro.enabled.is_set() or self.can_start():
             self.macro.toggle()
 
@@ -476,14 +760,24 @@ class App:
         if self.marking is None:
             return
         x, y = self.macro.mouse_controller.position
+        left, top = self.root.winfo_rootx(), self.root.winfo_rooty()
+        if (0 <= x - left < self.root.winfo_width()
+                and 0 <= y - top < self.root.winfo_height()):
+            warning = "O mouse está em cima do macro. Aponte para o lugar no jogo."
+            print(warning)
+            if self.guide is not None:
+                self.guide.note.configure(text=warning)
+            return
         width, height = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         points = dict(self.config["bait_points"])
         points[self.marking] = [x / width, y / height]
         self.config["bait_points"] = points
         engine.save_config(self.config)
-        print(f"'{POINT_LABELS[self.marking]}' marcado.")
-        self.marking = None
+        name, self.marking = self.marking, None
+        print(f"'{POINT_LABELS[name]}' marcado.")
         self.refresh_points()
+        if self.guide is not None:
+            self.guide.point_saved(name)
 
     def calibrate(self) -> None:
         if self.macro.calibrating.is_set():
@@ -499,6 +793,8 @@ class App:
                 print("Área do minigame salva.")
         finally:
             self.macro.calibrating.clear()
+        if self.guide is not None:
+            self.guide.draw()
 
     def open_folder(self) -> None:
         folder = engine.ROOT / "diagnostico"

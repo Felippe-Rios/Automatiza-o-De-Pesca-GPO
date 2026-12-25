@@ -32,9 +32,9 @@ CONFIG_PATH = ROOT / "gpo_fishing_config.json"
 DEFAULT_CONFIG: dict[str, Any] = {
     "toggle_key": "<f6>",
     "calibrate_key": "<f8>",
-    "minigame_area": [0.53, 0.19, 0.145, 0.44],
-    "play_area": [0.53, 0.19, 0.09, 0.44],
-    "progress_area": [0.62, 0.24, 0.055, 0.34],
+    "minigame_area": [0.5333, 0.3278, 0.0807, 0.4407],
+    "play_area": [0.5430, 0.3851, 0.0339, 0.3261],
+    "progress_area": [0.5753, 0.3983, 0.0226, 0.3173],
     "hold_rises": True,
     "green_progress_threshold": 0.98,
     "progress_reset_peak_threshold": 0.75,
@@ -50,7 +50,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "dropout_grace_seconds": 0.1,
     "top_hidden_zone": 0.10,
     "top_hidden_seconds": 2.0,
-    "bar_reference": "topo",
+    "bar_reference": "centro",
     "save_diagnostics": True,
     "bait_enabled": False,
     "bait_on_start": False,
@@ -65,6 +65,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sell_step_seconds": 0.6,
     "money_full_width": 0.086,
     "config_version": 3,
+    "area_calibrated": False,
+    "setup_done": False,
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
     "minigame_lost_seconds": 0.8,
@@ -94,7 +96,6 @@ def load_config() -> dict[str, Any]:
         CONFIG_PATH.write_text(
             json.dumps(DEFAULT_CONFIG, indent=2), encoding="utf-8"
         )
-        print("Primeira vez por aqui? Comece calibrando o minigame na tela Pesca.")
 
     user_config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     config = DEFAULT_CONFIG.copy()
@@ -107,6 +108,9 @@ def load_config() -> dict[str, Any]:
         config["config_version"] = 3
     for name in REMOVED_SETTINGS:
         config.pop(name, None)
+    if "setup_done" not in user_config:
+        # Whoever already marked points in an older version knows the program.
+        config["setup_done"] = config["area_calibrated"] = bool(config["bait_points"])
     return config
 
 
@@ -267,6 +271,7 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
         calibrated = config.copy()
         area = [x1 / screen_w, y1 / screen_h, (x2 - x1) / screen_w, (y2 - y1) / screen_h]
         calibrated["minigame_area"] = area
+        calibrated["area_calibrated"] = True
         calibrated.update(detector_areas(area))
         save_config(calibrated)
         result = calibrated

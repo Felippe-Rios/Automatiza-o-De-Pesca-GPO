@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.6
+MACRO DE PESCA GPO 1.7
 
 INSTALAR
 1. Tenha o Python 3 (python.org; marque "Add Python to PATH").
@@ -11,19 +11,23 @@ Pesca   = area do minigame e controle da barra
 Iscas   = compra automatica
 Frutas  = guardar frutas
 Vender  = venda automatica de peixes
-Ajustes = imagens de diagnostico e atalhos
+Ajustes = guia da primeira vez, imagens de diagnostico e atalhos
 
-PRIMEIRA CONFIGURACAO (Roblox no monitor principal)
-1. Tela Pesca: com o minigame no jogo, aperte F8, ajuste a caixa azul e
-   aperte Enter.
-2. Telas Iscas, Frutas e Vender: ligue so o que quiser usar.
-3. Para cada ponto da Calibracao: clique em Marcar, passe o mouse sobre o
-   lugar certo no jogo e aperte F9. Ele muda de "falta" para "marcado".
-4. Na tela Inicio, cada funcao ligada deve aparecer como "Pronto".
+PRIMEIRA VEZ (Roblox no monitor principal)
+Um guia abre sozinho numa janela pequena, por cima do jogo:
+1. Mostre onde fica o minigame (F8, ajuste a caixa azul, Enter).
+2. Escolha o que o macro deve fazer: comprar iscas, guardar frutas, vender.
+3. O guia pede so os pontos necessarios, um de cada vez. Passe o mouse sobre
+   o lugar no jogo, sem clicar, e aperte F9. Ele passa para o proximo sozinho.
+Se fechar no meio, ele continua de onde parou. Para ver de novo: tela
+Ajustes, "Abrir guia". Para refazer um ponto so: tela Iscas, Frutas ou
+Vender, botao Refazer.
 
 USAR
-Fique ao lado da isca, com a vara na mao. Deixe a janela do macro fora da
-area do minigame e dos botoes do jogo.
+Fique ao lado da agua, com a vara na mao e a isca selecionada. Escolha um
+lugar com a compra de iscas a sua esquerda (aviso da tecla E) e o Comprador
+de Peixes a sua direita (aviso da tecla T).
+Deixe a janela do macro fora da area do minigame e dos botoes do jogo.
 F6: ponha o mouse sobre a agua e aperte. Liga e pausa na hora.
 Botao Iniciar: conta 3 segundos para voce levar o mouse ate a agua.
 Se faltar marcar algum ponto, o macro avisa e abre a tela certa.
