@@ -17,7 +17,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.8"
+VERSION = "1.8.1"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"

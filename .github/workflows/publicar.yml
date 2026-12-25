@@ -1,0 +1,66 @@
+# Quando uma tag de versao (v1.9, v2.0...) chega ao GitHub, gera o instalador,
+# testa e cria a pagina de download.
+name: Publicar versao
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Conferir se a tag e a versao do programa sao iguais
+        shell: bash
+        run: |
+          versao=$(sed -n 's/^VERSION = "\(.*\)".*/\1/p' gpo_app.py | tr -d '\r')
+          echo "programa $versao, tag $GITHUB_REF_NAME"
+          test "v$versao" = "$GITHUB_REF_NAME"
+
+      - name: Instalar as ferramentas
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit 1 }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+
+      - name: Gerar o instalador
+        shell: cmd
+        env:
+          PY: python
+        run: criar_instalador.bat
+
+      - name: Instalar e abrir o macro
+        shell: pwsh
+        run: |
+          $setup = (Get-Item build\instalador\GPO-Fishing-Setup-*.exe).FullName
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "o instalador falhou: $($p.ExitCode)" }
+          $app = Start-Process "$env:LOCALAPPDATA\Programs\GPO Fishing Macro\GPO Fishing Macro.exe" -PassThru
+          Start-Sleep 20
+          $app.Refresh()
+          if ($app.HasExited) { throw "o macro fechou sozinho" }
+          "janela: $($app.MainWindowTitle)"
+          if ($app.MainWindowTitle -notlike "GPO Fishing Macro*") { throw "a janela nao abriu" }
+          $app.Kill()
+
+      - name: Criar a pagina de download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/instalador/GPO-Fishing-Setup-*.exe \
+            --verify-tag --latest \
+            --title "GPO Fishing Macro ${GITHUB_REF_NAME#v}" \
+            --notes-file instalador/notas.md

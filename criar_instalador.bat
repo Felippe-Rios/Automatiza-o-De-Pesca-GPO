@@ -3,8 +3,8 @@ rem Gera build\instalador\GPO-Fishing-Setup-VERSAO.exe (precisa do Inno Setup 6)
 cd /d "%~dp0"
 rem Uma aspa perdida no PATH esconde o Python.
 set "PATH=%PATH:"=%"
-set PY=py
-py --version >nul 2>nul || set PY=python
+if not defined PY set PY=py
+%PY% --version >nul 2>nul || set PY=python
 for /f "tokens=2 delims== " %%v in ('findstr /b "VERSION" gpo_app.py') do set VERSAO=%%~v
 set ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe
 if not exist "%ISCC%" set ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe
