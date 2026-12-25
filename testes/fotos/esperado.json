@@ -1,0 +1,42 @@
+{
+  "agua_clara": {
+    "peixe": 186,
+    "barra": 195
+  },
+  "aviso_t_1": {
+    "peixe": 225,
+    "barra": 332
+  },
+  "aviso_t_2": {
+    "peixe": 333,
+    "barra": 329
+  },
+  "brilho_baixo_1": {
+    "peixe": 69,
+    "barra": 297
+  },
+  "brilho_baixo_2": {
+    "peixe": 268,
+    "barra": 297
+  },
+  "brilho_baixo_3": {
+    "peixe": 113,
+    "barra": 297
+  },
+  "brilho_baixo_4": {
+    "peixe": 206,
+    "barra": 297
+  },
+  "brilho_normal_1": {
+    "peixe": 183,
+    "barra": 161
+  },
+  "brilho_normal_2": {
+    "peixe": 210,
+    "barra": 226
+  },
+  "brilho_normal_3": {
+    "peixe": 138,
+    "barra": 69
+  }
+}

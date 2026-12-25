@@ -85,12 +85,21 @@ python -m pip install -r requirements.txt
 python gpo_app.py
 ```
 
+Para testar o macro sem abrir o jogo (leva menos de um minuto):
+
+```powershell
+python -m unittest
+```
+
+Os testes usam fotos reais do minigame, inclusive com o brilho da tela baixo, e simulam a pesca, a compra, as frutas e a venda.
+
 | Arquivo | Conteúdo |
 |---|---|
 | `gpo_app.py` | Janela, telas e guia da primeira vez |
 | `gpo_fishing_macro.py` | Visão, controle do minigame, compra, frutas e venda |
 | `instalar.bat` | Gera o programa na pasta `dist` |
 | `criar_instalador.bat` | Gera o instalador (precisa do Inno Setup 6) |
+| `testes/` | Testes automáticos e as fotos que eles usam |
 | `ferramentas/` | Scripts que criam os ícones e as imagens desta página |
 
 **Tecnologias:** Python, OpenCV, NumPy, mss, pynput, CustomTkinter, PyInstaller e Inno Setup.
