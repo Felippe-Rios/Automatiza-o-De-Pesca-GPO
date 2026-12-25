@@ -13,6 +13,14 @@ O programa olha para a tela, encontra o peixe no minigame de pesca e controla o 
 > [!WARNING]
 > Macros podem ir contra as regras do Roblox ou do jogo e causar punição na conta. Este é um projeto de estudo, e o uso é por sua conta.
 
+## Em ação
+
+<p align="center">
+  <img src="imagens/minigame.webp" width="600" alt="Animação do macro jogando o minigame: a barra preta acompanha a linha do peixe até ele ser pescado">
+</p>
+
+Um minigame completo, jogado pelo macro. A barra preta acompanha a linha branca do peixe enquanto a barra verde enche.
+
 ## O que ele faz
 
 - **Pesca sozinho:** lança a vara, espera o peixe morder e joga o minigame.
@@ -34,7 +42,7 @@ Na primeira vez, um guia mostra o que marcar na tela do jogo:
   <img src="imagens/guia.png" width="360" alt="Primeiro passo do guia, com o que preparar antes de começar">
 </p>
 
-As imagens usam dados de exemplo.
+As imagens das telas usam dados de exemplo.
 
 ## Como funciona
 
