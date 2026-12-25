@@ -76,7 +76,7 @@ O Windows pode mostrar um aviso, porque o instalador não tem assinatura digital
 | Tecla | O que faz |
 |---|---|
 | **F6** | Inicia ou pausa |
-| **F8** | Marca a área do minigame |
+| **F8** | Abre a caixa para marcar a área do minigame; de novo, salva |
 | **F9** | Marca um ponto na tela |
 
 O [LEIA-ME.txt](LEIA-ME.txt) traz mais detalhes e o que fazer se algo falhar.

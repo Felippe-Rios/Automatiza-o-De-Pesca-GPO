@@ -17,7 +17,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.9.1"
+VERSION = "1.9.2"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
@@ -220,7 +220,7 @@ class Guide:
             "2. Quando o tubo azul aparecer, aperte F8.\n"
             "3. Arraste a caixa azul até cobrir o tubo azul e a barra "
             "verde ao lado, com uma folga em volta.\n"
-            "4. Aperte Enter para salvar.", app.font, TEXT, 8)
+            "4. Aperte F8 de novo para salvar.", app.font, TEXT, 8)
         self.text(
             "O minigame é rápido. Se ele acabar antes, ajuste mesmo assim ou "
             "aperte Esc e tente no próximo peixe.", app.small, MUTED, 12)
@@ -356,6 +356,7 @@ class App:
         if not self.config["setup_done"]:
             self.open_guide()
 
+        self.confirm = threading.Event()
         self.hotkeys = keyboard.GlobalHotKeys(
             {
                 self.config["toggle_key"]: lambda: self.events.put(("toggle", None)),
@@ -529,7 +530,7 @@ class App:
         self.button(
             self.row(
                 card, "Mostrar ao macro onde fica o minigame",
-                "Com o minigame na tela, aperte F8, ajuste a caixa azul e dê Enter.",
+                "Com o minigame na tela, aperte F8, ajuste a caixa azul e aperte F8 de novo.",
             ),
             "Calibrar (F8)", self.calibrate, width=110,
         ).pack(side="right")
@@ -800,13 +801,15 @@ class App:
 
     def calibrate(self) -> None:
         if self.macro.calibrating.is_set():
+            self.confirm.set()  # Second F8: save the box.
             return
+        self.confirm.clear()
         self.cancel_countdown()
         self.macro.enabled.clear()
         self.macro.release_mouse()
         self.macro.calibrating.set()
         try:
-            updated = engine.calibrate_area(self.config, self.root)
+            updated = engine.calibrate_area(self.config, self.root, self.confirm)
             if updated is not None:
                 self.config = self.macro.config = updated
                 print("Área do minigame salva.")
@@ -885,7 +888,8 @@ class App:
             elif kind == "toggle":
                 self.toggle()
             elif kind == "calibrate":
-                self.calibrate()
+                # Apart from this loop, which must go on to see the second F8.
+                self.root.after(1, self.calibrate)
             elif kind == "point":
                 self.save_point()
         self.refresh_status()

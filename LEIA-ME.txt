@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.9.1
+MACRO DE PESCA GPO 1.9.2
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -30,7 +30,7 @@ Ajustes = guia da primeira vez, imagens de diagnostico e atalhos
 
 PRIMEIRA VEZ (Roblox no monitor principal)
 Um guia abre sozinho numa janela pequena, por cima do jogo:
-1. Mostre onde fica o minigame (F8, ajuste a caixa azul, Enter).
+1. Mostre onde fica o minigame (F8, ajuste a caixa azul, F8 de novo).
 2. Escolha o que o macro deve fazer: comprar iscas, guardar frutas, vender.
 3. O guia pede so os pontos necessarios, um de cada vez. Passe o mouse sobre
    o lugar no jogo, sem clicar, e aperte F9. Ele passa para o proximo sozinho.

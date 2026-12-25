@@ -137,8 +137,14 @@ def save_config(config: dict[str, Any]) -> None:
     CONFIG_PATH.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
-def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None:
-    """Show a temporary transparent overlay for selecting the full minigame."""
+def calibrate_area(
+    config: dict[str, Any], parent: Any, confirm: threading.Event
+) -> dict[str, Any] | None:
+    """Show a temporary transparent overlay for selecting the full minigame.
+
+    The game usually keeps the keyboard, so the window cannot wait for a key of
+    its own: F8 (which works everywhere) sets `confirm`, and the box is saved.
+    """
     try:
         import tkinter as tk
     except ImportError as error:
@@ -187,7 +193,10 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
     start_rect = (x1, y1, x2, y2)
     result: dict[str, Any] | None = None
 
-    def draw() -> None:
+    def draw(
+        hint: str = "Arraste a caixa para mover; arraste um canto para redimensionar. "
+        "F8 salva · Esc cancela",
+    ) -> None:
         nonlocal rect_id, handle_ids, hint_id
         if rect_id is not None:
             canvas.delete(rect_id)
@@ -223,7 +232,7 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
         hint_id = canvas.create_text(
             screen_w // 2,
             28,
-            text="Arraste a caixa para mover; arraste um canto para redimensionar. Enter salva · Esc cancela",
+            text=hint,
             fill="white",
             font=("Segoe UI", 14, "bold"),
         )
@@ -283,9 +292,10 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
         mode = None
         corner = None
 
-    def on_save(_event: Any = None) -> None:
+    def save() -> None:
         nonlocal result
         if x2 - x1 < 60 or y2 - y1 < 80:
+            draw("A caixa está pequena demais. Aumente e aperte F8 de novo · Esc cancela")
             return
         calibrated = config.copy()
         area = [x1 / screen_w, y1 / screen_h, (x2 - x1) / screen_w, (y2 - y1) / screen_h]
@@ -299,12 +309,21 @@ def calibrate_area(config: dict[str, Any], parent: Any) -> dict[str, Any] | None
     def on_cancel(_event: Any = None) -> None:
         root.destroy()
 
+    def check_confirm() -> None:
+        if not root.winfo_exists():
+            return  # Canceled.
+        if confirm.is_set():
+            confirm.clear()
+            save()
+        if result is None:
+            root.after(50, check_confirm)
+
     canvas.bind("<ButtonPress-1>", on_press)
     canvas.bind("<B1-Motion>", on_motion)
     canvas.bind("<ButtonRelease-1>", on_release)
-    root.bind("<Return>", on_save)
     root.bind("<Escape>", on_cancel)
     draw()
+    root.after(50, check_confirm)
     root.focus_force()
     parent.wait_window(root)
     return result
@@ -906,7 +925,7 @@ class FishingMacro:
 
     def toggle(self) -> None:
         if self.calibrating.is_set():
-            print("Termine a calibração primeiro (Enter ou Esc).")
+            print("Termine a calibração primeiro (F8 ou Esc).")
             return
         with self.input_lock:
             if self.enabled.is_set():
