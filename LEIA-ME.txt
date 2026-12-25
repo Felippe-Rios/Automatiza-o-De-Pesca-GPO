@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.9
+MACRO DE PESCA GPO 1.9.1
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -68,6 +68,8 @@ vara (1). Se o "?" da fruta estiver em outro espaco, ele tambem procura la.
 Sao 3 tentativas. Se o jogo nao aceitar (fruta repetida, por exemplo), ele
 abre o inventario com a tecla ('), arrasta a fruta para um lugar vazio e
 fecha. Se nem isso der certo, tenta de novo depois de 10 lancamentos.
+A contagem so soma frutas que caem pescando. A foto das 5 ultimas fica na
+pasta diagnostico, com o nome dropou_DATA_HORA.
 
 VENDER PEIXES
 Fique perto do Comprador de Peixes (tecla T) e marque os 6 pontos: o numero
@@ -86,7 +88,11 @@ da barra preta nunca sair do fundo.
 SE FALHAR
 Na tela Ajustes, "Abrir pasta" mostra o registro (gpo_reeling_log.csv) e a
 pasta diagnostico, com as imagens. Envie os dois e o historico da tela Inicio.
-As imagens "venda_" mostram a tela inteira: confira antes de enviar.
+As imagens "venda_", "fruta_", "dropou_" e "sem_mordida_" mostram a tela
+inteira: confira antes de enviar.
+Depois de 10 lancamentos seguidos sem mordida, o macro avisa na tela Inicio e
+guarda a foto sem_mordida_DATA_HORA, mas continua tentando. Veja se a camera
+virou: o clique e sempre no mesmo ponto da tela.
 
 PARA QUEM PROGRAMA
 instalar.bat          = gera o programa em dist, a partir do codigo (Python 3)

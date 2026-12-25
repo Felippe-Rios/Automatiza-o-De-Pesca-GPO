@@ -209,6 +209,26 @@ class TesteFrutas(TesteDoMacro):
                 self.assertEqual((macro.fruits_dropped, macro.fruits_stored), (2, 2))
                 self.assertEqual(macro.config["fruits_total"], 2)
 
+    def test_fruta_que_ja_estava_na_hotbar_nao_e_drop(self):
+        mochila = Mochila()
+        macro = self.guardar(mochila)
+        mochila.itens["2"] = "fruta"  # Voce colocou antes de apertar F6.
+        macro.recast(self.tela, starting=True)
+        self.assertEqual((macro.fruits_dropped, macro.fruits_stored), (0, 1))
+        self.assertEqual(macro.config["fruits_total"], 0)
+        mochila.itens["2"] = "fruta"  # Esta dropou pescando.
+        macro.recast(self.tela)
+        self.assertEqual((macro.fruits_dropped, macro.fruits_stored), (1, 2))
+
+    def test_guarda_uma_foto_de_cada_fruta_contada(self):
+        mochila = Mochila("2")
+        macro = self.guardar(mochila)
+        self.assertEqual(list(engine.ROOT.glob("diagnostico/dropou_*.png")), [])
+        macro.config["save_diagnostics"] = True
+        mochila.itens["2"] = "fruta"
+        macro.recast(self.tela)
+        self.assertEqual(len(list(engine.ROOT.glob("diagnostico/dropou_*.png"))), 1)
+
     def test_espaco_vazio_continua_pescando(self):
         mochila = Mochila()
         macro = self.guardar(mochila)

@@ -585,6 +585,7 @@ FRUIT_SLOT = "2"
 SLOT_KEYS = "1234567890"
 STORE_TRIES = 3
 FRUIT_RETRY_CASTS = 10
+NO_BITE_WARNING = 10
 # Hotbar and inventory, measured like the bait list (see BAIT_LIST_BOX).
 HOTBAR_BOX = (-400, 995, 800, 75)
 SLOT_STEP = 78.3
@@ -883,6 +884,7 @@ class FishingMacro:
         self.casts_since_sell = 0
         self.sell_blocked = False
         self.minigames = 0
+        self.no_bites = 0
         self.tube_x: int | None = None
         self.line_seen: tuple[float, int] | None = None
         self.fruits_dropped = 0
@@ -1395,7 +1397,7 @@ class FishingMacro:
                 break
         return moved
 
-    def store_fruit(self, sct: mss.mss) -> None:
+    def store_fruit(self, sct: mss.mss, starting: bool = False) -> None:
         """Store a dropped fruit, or keep it in the inventory if it is refused."""
         if FRUIT_POINT not in self.config["bait_points"]:
             self.enabled.clear()
@@ -1408,12 +1410,18 @@ class FishingMacro:
         if not self.hold_fruit(sct):
             self.fruit_waiting = False
             return
-        if not self.fruit_waiting:
+        if starting and not self.fruit_waiting:
+            # It was there before the first cast, so it is not a new drop.
+            self.fruit_waiting = True
+            print("Já havia uma fruta na hotbar (não entra na contagem).")
+        elif not self.fruit_waiting:
             # A fruit that could not be stored stays there: count it only once.
             self.fruit_waiting = True
             self.fruits_dropped += 1
             self.config["fruits_total"] += 1
             print(f"Dropou uma fruta! Frutas até agora: {self.fruits_dropped}.")
+            if bool(self.config["save_diagnostics"]):
+                self.save_screen(sct, "dropou")
         stored = False
         for attempt in range(1, STORE_TRIES + 1):
             print(f"Guardando a fruta (tentativa {attempt} de {STORE_TRIES})...")
@@ -1652,7 +1660,7 @@ class FishingMacro:
             self.fruit_pause -= 1
         elif bool(self.config["fruit_enabled"]):
             try:
-                self.store_fruit(sct)
+                self.store_fruit(sct, starting)
             except BuyAborted:
                 print("Armazenamento interrompido. Confira se a vara está na mão.")
             if not self.enabled.is_set():
@@ -1680,6 +1688,18 @@ class FishingMacro:
                 print("Escolha da isca interrompida.")
         self.click_cast()
 
+    def count_no_bite(self, sct: mss.mss) -> None:
+        """Warn once when nothing bites for a long time, but keep fishing."""
+        self.no_bites += 1
+        if self.no_bites != NO_BITE_WARNING:
+            return
+        print(
+            f"ATENÇÃO: {self.no_bites} lançamentos seguidos sem mordida. "
+            "Confira a câmera e a água. Continuo tentando."
+        )
+        if bool(self.config["save_diagnostics"]):
+            self.save_screen(sct, "sem_mordida")
+
     def save_frame(self, sct: mss.mss) -> None:
         """Keep the last 20 minigame images to diagnose lighting problems."""
         if not bool(self.config["save_diagnostics"]):
@@ -1701,6 +1721,7 @@ class FishingMacro:
 
     def tick(self, sct: mss.mss) -> None:
         if self.state == "START":
+            self.no_bites = 0
             self.recast(sct, starting=True)
             return
         now = time.monotonic()
@@ -1727,6 +1748,7 @@ class FishingMacro:
             if minigame_active:
                 self.save_frame(sct)
                 self.minigames += 1
+                self.no_bites = 0
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -1748,6 +1770,7 @@ class FishingMacro:
             if minigame_active:
                 self.save_frame(sct)
                 self.minigames += 1
+                self.no_bites = 0
                 self.state = "REELING"
                 self.state_time = now
                 self.progress_peak = vision.progress
@@ -1767,6 +1790,7 @@ class FishingMacro:
                 self.config["bite_wait_seconds"]
             ):
                 print("Sem mordida. Lançando de novo.")
+                self.count_no_bite(sct)
                 self.recast(sct)
             elif (
                 bool(self.config["best_bait_enabled"])

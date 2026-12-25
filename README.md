@@ -28,6 +28,7 @@ Um minigame completo, jogado pelo macro. A barra preta acompanha a linha branca 
 - **Compra iscas** a cada quantidade de lançamentos que você escolher.
 - **Guarda frutas** quando uma aparece na hotbar e conta quantas droparam. Se o jogo não aceitar, leva a fruta para o inventário.
 - **Vende os peixes** e para quando o dinheiro chega ao limite do jogo. A venda inclui os peixes raros.
+- **Avisa quando nada morde:** depois de 10 lançamentos seguidos sem mordida, mostra um aviso, guarda uma foto da tela e continua tentando.
 
 Escolher a isca, comprar, guardar e vender são opcionais, e cada um pode ser ligado separadamente.
 

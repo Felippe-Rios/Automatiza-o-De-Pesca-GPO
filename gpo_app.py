@@ -17,7 +17,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.9"
+VERSION = "1.9.1"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
@@ -620,7 +620,8 @@ class App:
         card = self.card(page, "Diagnóstico")
         self.diagnostics = self.check(
             card, "Salvar imagens do minigame", "save_diagnostics",
-            "Guarda as 20 últimas, só no seu computador. Ajuda a achar erros.",
+            "Guarda também fotos da tela quando cai uma fruta ou quando nada morde.\n"
+            "Fica só no seu computador.",
         )
         self.button(
             self.row(card, "Imagens e registros"), "Abrir pasta", self.open_folder, width=110
@@ -858,12 +859,15 @@ class App:
             self.set_text(self.status_hint, "Coloque o mouse sobre a água do jogo.")
             return
         self.set_text(self.status, "Pescando" if running else "Pausado")
-        self.set_text(
-            self.status_hint,
-            "Aperte F6 para pausar." if running else "Coloque o mouse sobre a água e aperte F6.",
-        )
+        hint = "Coloque o mouse sobre a água e aperte F6."
+        no_bite = running and self.macro.no_bites >= engine.NO_BITE_WARNING
+        if no_bite:
+            hint = f"{self.macro.no_bites} lançamentos sem mordida. Confira a câmera."
+        elif running:
+            hint = "Aperte F6 para pausar."
+        self.set_text(self.status_hint, hint)
         self.set_text(self.start, "Pausar (F6)" if running else "Iniciar (F6)")
-        color = GREEN if running else TEXT
+        color = AMBER if no_bite else GREEN if running else TEXT
         if self.status.cget("text_color") != color:
             self.status.configure(text_color=color)
 
