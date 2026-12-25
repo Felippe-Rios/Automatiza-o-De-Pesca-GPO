@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.9.2
+MACRO DE PESCA GPO 1.9.3
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -86,6 +86,9 @@ da barra preta nunca sair do fundo.
 "Antecipacao": aumente um pouco se a barra passar do ponto.
 
 SE FALHAR
+Se ele lanca a vara mas nao joga o minigame, aproxime a camera do jogo (rodinha
+do mouse), aperte F8 com o minigame na tela e cubra o tubo azul e a barra verde
+inteiros. Mudou a distancia da camera? Marque a area de novo.
 Na tela Ajustes, "Abrir pasta" mostra o registro (gpo_reeling_log.csv) e a
 pasta diagnostico, com as imagens. Envie os dois e o historico da tela Inicio.
 As imagens "venda_", "fruta_", "dropou_" e "sem_mordida_" mostram a tela

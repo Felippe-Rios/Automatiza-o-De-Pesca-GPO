@@ -3,6 +3,7 @@
 import json
 import unittest
 
+import cv2
 import numpy as np
 
 import gpo_fishing_macro as engine
@@ -38,12 +39,41 @@ class TesteFotos(unittest.TestCase):
                 self.assertAlmostEqual(peixe, certo["peixe"], delta=3)
                 self.assertAlmostEqual(barra, certo["barra"], delta=4)
 
+    def test_acha_com_a_camera_longe_ou_perto(self):
+        """O minigame encolhe e cresce com o zoom do jogo."""
+        esperado = json.loads((FOTOS / "esperado.json").read_text(encoding="utf-8"))
+        for nome, certo in esperado.items():
+            if nome.startswith("aviso"):
+                continue  # O aviso de tecla nao muda de tamanho com a camera.
+            for zoom in (0.42, 0.5, 0.65, 1, 1.5, 2):
+                with self.subTest(foto=nome, zoom=zoom):
+                    imagem = cv2.resize(
+                        foto(f"minigame/{nome}"), None, fx=zoom, fy=zoom,
+                        interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_LINEAR,
+                    )
+                    escalas = [
+                        engine.fit_zoom(imagem, ALTURA_DA_TELA, "centro", escala)
+                        for escala in engine.ZOOM_SCALES
+                    ]
+                    escala = next((e for e in escalas if e), None)
+                    self.assertIsNotNone(escala, "nao achou o minigame")
+                    achou = engine.read_minigame(
+                        imagem, ALTURA_DA_TELA, "centro", escala
+                    )
+                    self.assertAlmostEqual(achou.line_y / zoom, certo["peixe"], delta=6)
+                    self.assertAlmostEqual(achou.bar_y / zoom, certo["barra"], delta=8)
+
     def test_nao_ve_minigame_onde_nao_tem(self):
         fotos = sorted((FOTOS / "sem_minigame").glob("*.png"))
         self.assertGreaterEqual(len(fotos), 4)
         for arquivo in fotos:
             with self.subTest(foto=arquivo.stem):
-                self.assertEqual(enxergar(foto(f"sem_minigame/{arquivo.stem}")), (None, None))
+                imagem = foto(f"sem_minigame/{arquivo.stem}")
+                self.assertEqual(enxergar(imagem), (None, None))
+                for escala in engine.ZOOM_SCALES:
+                    self.assertIsNone(
+                        engine.fit_zoom(imagem, ALTURA_DA_TELA, "centro", escala)
+                    )
 
     def test_acha_em_qualquer_altura(self):
         """Redesenha o peixe e a barra em muitas posicoes sobre uma foto real."""

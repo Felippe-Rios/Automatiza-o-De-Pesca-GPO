@@ -59,6 +59,7 @@ O macro roda em uma *thread* separada da janela, para a interface não travar du
 ### Desafios resolvidos
 
 - **A cor muda com a hora do dia no jogo.** Por isso o tubo é reconhecido também pela forma: uma coluna azul estreita com contorno escuro dos dois lados.
+- **O minigame muda de tamanho com a distância da câmera.** O programa procura o tubo em vários tamanhos e amplia a imagem até o tamanho em que as medidas foram feitas.
 - **O aviso de tecla do jogo pode cobrir o minigame.** O programa reconhece esse aviso e ajusta a leitura das linhas escurecidas por ele.
 - **Peixes raros têm uma borda animada na loja.** Para saber se a venda deu certo, ele compara só o preço e a quantidade, e não o cartão inteiro.
 

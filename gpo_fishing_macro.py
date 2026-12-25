@@ -533,6 +533,85 @@ def tube_extent(
     return (min(rows) - 12, max(rows) + 12) if rows else None
 
 
+# The minigame grows and shrinks with the camera zoom, and the limits above were
+# measured with a tube of about 300 pixels. Other sizes are resized to that.
+TUBE_ROWS = 300
+TUBE_MIN_ROWS = 119
+ZOOM_SCALES = (1.0, 1.5, 2.2, 3.0, 0.6)
+
+
+@dataclass
+class Minigame:
+    """What was found in the picture, in rows and columns of that picture."""
+
+    tube_x: int
+    top: int
+    bottom: int
+    line_y: int | None
+    bar_y: int | None
+    score: int
+    shaded: np.ndarray | None  # Rows under a key hint.
+
+
+def read_minigame(
+    image: np.ndarray,
+    screen_h: int,
+    reference: str = "centro",
+    scale: float = 1.0,
+    near: int | None = None,
+) -> Minigame | None:
+    """Find the tube, the fish line and the bar, resizing the picture first."""
+    if scale != 1:
+        method = cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA
+        view = cv2.resize(image, None, fx=scale, fy=scale, interpolation=method)
+    else:
+        view = image
+    hint = find_key_hint(view, round(screen_h * scale))
+    shaded = hint_rows(hint, view.shape[0])
+    if near is not None:
+        near = round(near * scale)
+    center = find_tube(view, TUBE_MIN_ROWS, shaded, near)
+    if center is None:
+        return None
+    extent = tube_extent(view, center, shaded)
+    line_y, score = find_fish_line(view, center, extent, hint)
+    bar_y = find_control_bar(view, center, reference, shaded)
+    if extent is None:
+        extent = (0, view.shape[0])
+
+    def back(value: int) -> int:
+        return min(image.shape[0] - 1, max(0, round(value / scale)))
+
+    if hint is None:
+        shaded = None
+    elif scale != 1:
+        shaded = shaded[[min(len(shaded) - 1, int(y * scale)) for y in range(image.shape[0])]]
+    return Minigame(
+        round(center / scale), back(extent[0] + 12), back(extent[1] - 12),
+        None if line_y is None else back(line_y),
+        None if bar_y is None else back(bar_y),
+        score, shaded,
+    )
+
+
+def fit_zoom(
+    image: np.ndarray, screen_h: int, reference: str, scale: float
+) -> float | None:
+    """Scale that gives the tube its usual size, if it is visible with `scale`."""
+    found = read_minigame(image, screen_h, reference, scale)
+    if found is None or found.line_y is None or found.bar_y is None:
+        return None
+    best = TUBE_ROWS / max(1, found.bottom - found.top)
+    if 0.8 <= best <= 1.25:
+        best = 1.0  # The usual size needs no resizing.
+    if best != 1 and 0.8 <= best / scale <= 1.25:
+        return scale
+    better = read_minigame(image, screen_h, reference, best)
+    if better is not None and better.line_y is not None and better.bar_y is not None:
+        return best
+    return scale
+
+
 def green_progress(image: np.ndarray) -> float:
     """Estimate filled height from the strongest vertical green run."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -905,6 +984,10 @@ class FishingMacro:
         self.minigames = 0
         self.no_bites = 0
         self.tube_x: int | None = None
+        self.tube_rows: tuple[int, int] | None = None
+        self.zoom_scale = 1.0
+        self.zoom_seen: float | None = None
+        self.zoom_turn = 0
         self.line_seen: tuple[float, int] | None = None
         self.fruits_dropped = 0
         self.fruits_stored = 0
@@ -1073,33 +1156,69 @@ class FishingMacro:
 
         # Everything else on screen (people, names, key hints) is ignored: the
         # line and the bar only count inside the blue tube.
-        hint = find_key_hint(image, screen_h)
-        shaded = hint_rows(hint, image.shape[0])
+        reference = str(self.config["bar_reference"])
         near = None
-        if self.state == "REELING" and self.tube_x is not None:
-            near = self.tube_x - area["left"]
-        center = find_tube(image, round(screen_h * 0.11), shaded, near)
-        if center is None:
-            return Vision(None, None, progress, 0)
-        self.tube_x = center + area["left"]
-        extent = tube_extent(image, center, shaded)
-        target_y, score = find_fish_line(image, center, extent, hint)
-        control_y = find_control_bar(
-            image, center, str(self.config["bar_reference"]), shaded
-        )
         now = time.monotonic()
+        if self.state != "REELING" and (
+            self.zoom_seen is None or now - self.zoom_seen > 0.3
+        ):
+            # The zoom does not change during the minigame, only between them.
+            self.tube_rows = None
+            if not self.search_zoom(image, screen_h, reference):
+                return Vision(None, None, progress, 0)
+        elif self.tube_x is not None:
+            near = self.tube_x - area["left"]
+        if near is not None and self.tube_rows is not None and self.zoom_scale > 1.25:
+            # Enlarging is slow, so only do it around the tube.
+            side, rows = round(130 / self.zoom_scale), round(100 / self.zoom_scale)
+            cut_left = max(0, near - side)
+            cut_top = max(0, self.tube_rows[0] - area["top"] - rows)
+            cut_bottom = self.tube_rows[1] - area["top"] + rows
+            image = image[cut_top:cut_bottom, cut_left : near + side]
+            near -= cut_left
+            area["left"] += cut_left
+            area["top"] += cut_top
+        found = read_minigame(image, screen_h, reference, self.zoom_scale, near)
+        if found is None:
+            return Vision(None, None, progress, 0)
+        self.tube_x = found.tube_x + area["left"]
+        top, bottom = found.top + area["top"], found.bottom + area["top"]
+        if self.tube_rows is not None:
+            # A text may cover an end of the tube: keep the largest size seen.
+            top, bottom = min(top, self.tube_rows[0]), max(bottom, self.tube_rows[1])
+        self.tube_rows = top, bottom
+        target_y, control_y, score = found.line_y, found.bar_y, found.score
+        shaded = found.shaded
+        now = time.monotonic()
+        if target_y is not None and control_y is not None:
+            self.zoom_seen = now
         if target_y is not None:
-            self.line_seen = (now, target_y)
-        elif self.state == "REELING" and hint is not None and self.line_seen is not None:
+            self.line_seen = (now, target_y + area["top"])
+        elif self.state == "REELING" and shaded is not None and self.line_seen is not None:
             # The line is behind the hint: use the last place it was seen.
             seen_at, row = self.line_seen
-            if now - seen_at <= float(self.config["top_hidden_seconds"]) and shaded[row]:
+            row -= area["top"]
+            if (
+                now - seen_at <= float(self.config["top_hidden_seconds"])
+                and 0 <= row < len(shaded)
+                and shaded[row]
+            ):
                 target_y = row
         if target_y is not None:
             target_y += area["top"]
         if control_y is not None:
             control_y += area["top"]
         return Vision(target_y, control_y, progress, score)
+
+    def search_zoom(self, image: np.ndarray, screen_h: int, reference: str) -> bool:
+        """Try one size per picture: trying all of them would take too long."""
+        scales = (self.zoom_scale, *ZOOM_SCALES)
+        self.zoom_turn = (self.zoom_turn + 1) % len(scales)
+        scale = fit_zoom(image, screen_h, reference, scales[self.zoom_turn])
+        if scale is None:
+            return False
+        self.zoom_scale, self.zoom_seen = scale, time.monotonic()
+        return True
 
     def line_hidden_at_top(
         self, vision: Vision, now: float, screen_h: int
@@ -1115,6 +1234,10 @@ class FishingMacro:
             return False
         _left, top, _width, height = self.config["play_area"]
         limit = (top + height * float(self.config["top_hidden_zone"])) * screen_h
+        if self.tube_rows is not None:
+            # Better than the marked area, which may have a large margin.
+            tube_top, tube_bottom = self.tube_rows
+            limit = tube_top + (tube_bottom - tube_top) * 0.14
         return self.target_history[-1][1] <= limit
 
     def log_frame(

@@ -3,6 +3,7 @@
 import math
 import unittest
 
+import cv2
 import numpy as np
 
 import gpo_fishing_macro as engine
@@ -19,7 +20,8 @@ AREA = (1003, 368, 186, 474)  # esquerda, topo, largura e altura
 class JogoFalso:
     """Um minigame desenhado: segurar o clique faz a barra subir."""
 
-    def __init__(self, cores, anda=0) -> None:
+    def __init__(self, cores, anda=0, zoom=1.0) -> None:
+        self.zoom = zoom
         self.agua, self.azul, self.cinza = cores
         self.anda = anda
         self.t = 0.0
@@ -47,7 +49,20 @@ class JogoFalso:
             tela[436:736, x - 5 : x + 6] = self.azul
             tela[barra - 38 : barra + 38, x - 12 : x + 13] = self.cinza
             tela[self.peixe - 1 : self.peixe + 2, x - 14 : x + 15] = 255
+        if self.zoom != 1:
+            return self.afastar(tela)
         return tela
+
+    def afastar(self, tela) -> np.ndarray:
+        """O minigame muda de tamanho com a distancia da camera, em volta do centro."""
+        lado, alto = 90, 200
+        pedaco = tela[590 - alto : 590 + alto, 1048 - lado : 1048 + lado]
+        modo = cv2.INTER_AREA if self.zoom < 1 else cv2.INTER_LINEAR
+        pedaco = cv2.resize(pedaco, None, fx=self.zoom, fy=self.zoom, interpolation=modo)
+        nova = np.full_like(tela, self.agua)
+        topo, esquerda = 590 - pedaco.shape[0] // 2, 1048 - pedaco.shape[1] // 2
+        nova[topo : topo + pedaco.shape[0], esquerda : esquerda + pedaco.shape[1]] = pedaco
+        return nova
 
 
 class TesteMinigame(TesteDoMacro):
@@ -90,6 +105,12 @@ class TesteMinigame(TesteDoMacro):
 
     def test_tubo_andando_para_o_lado(self):
         self.assertGreater(self.jogar(JogoFalso(BRILHO_NORMAL, anda=45)), 0.95)
+
+    def test_camera_longe(self):
+        self.assertGreater(self.jogar(JogoFalso(BRILHO_NORMAL, zoom=0.5), 6), 0.95)
+
+    def test_camera_bem_longe(self):
+        self.assertGreater(self.jogar(JogoFalso(BRILHO_BAIXO, zoom=0.4), 6), 0.95)
 
     def test_sem_mordida_continua_lancando(self):
         jogo = JogoFalso(BRILHO_NORMAL)
