@@ -86,6 +86,7 @@ def main() -> None:
     names = (*engine.BAIT_POINTS, engine.FRUIT_POINT, *engine.SELL_POINTS)
     config.update(
         setup_done=True, area_calibrated=True, bait_enabled=True, fruit_enabled=True,
+        best_bait_enabled=True, fruits_total=15,
         sell_enabled=True, bait_points={name: [0.5, 0.5] for name in names},
     )
     with tempfile.TemporaryDirectory() as folder:
@@ -107,7 +108,7 @@ def main() -> None:
 
         # Home as it looks while fishing, with example numbers.
         app.show("inicio")
-        app.macro.minigames, app.macro.fruits_stored = 42, 2
+        app.macro.minigames, app.macro.fruits_dropped = 42, 2
         app.running_total = 37 * 60
         app.macro.enabled.set()
         for text in ("Fruta guardada. Voltando a pescar.",

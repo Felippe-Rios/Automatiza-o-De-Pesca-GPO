@@ -17,7 +17,7 @@ from pynput import keyboard
 
 import gpo_fishing_macro as engine
 
-VERSION = "1.8.2"
+VERSION = "1.9"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
@@ -331,6 +331,7 @@ class App:
         self.strong = ctk.CTkFont("Segoe UI Semibold", 14)
         self.title = ctk.CTkFont("Segoe UI Semibold", 20)
 
+        self.counters: dict[str, ctk.CTkLabel] = {}
         self.build_sidebar()
         self.message = ctk.CTkLabel(
             root, text="", font=self.small, text_color=MUTED, anchor="w",
@@ -490,9 +491,8 @@ class App:
 
         counters = ctk.CTkFrame(page, fg_color="transparent")
         counters.pack(fill="x", pady=(0, 10))
-        self.counters: dict[str, ctk.CTkLabel] = {}
         for column, (name, text) in enumerate(
-            (("minigames", "Minigames"), ("fruits", "Frutas guardadas"), ("time", "Tempo ligado"))
+            (("minigames", "Minigames"), ("fruits", "Frutas dropadas"), ("time", "Tempo ligado"))
         ):
             counters.grid_columnconfigure(column, weight=1, uniform="counter")
             box = ctk.CTkFrame(counters, fg_color=CARD, corner_radius=12)
@@ -549,6 +549,10 @@ class App:
 
     def build_bait(self) -> None:
         page = self.pages["iscas"]
+        self.best_bait = self.check(
+            self.card(page), "Usar sempre a melhor isca", "best_bait_enabled",
+            "Escolhe a lendária, depois a rara e por último a comum.",
+        )
         card = self.card(page)
         self.enabled = self.check(
             card, "Comprar iscas automaticamente", "bait_enabled",
@@ -567,8 +571,21 @@ class App:
         page = self.pages["frutas"]
         self.store_fruits = self.check(
             self.card(page), "Guardar frutas automaticamente", "fruit_enabled",
-            "Deixe só a vara na hotbar, no espaço 1. A fruta cai no espaço 2.",
+            "Deixe só a vara na hotbar, no espaço 1. Se o jogo não aceitar guardar\n"
+            "depois de 3 tentativas, a fruta vai para o inventário.",
         )
+        card = self.card(page, "Contagem")
+        for name, text in (
+            ("dropped", "Dropadas desde que o programa abriu"),
+            ("stored", "Guardadas desde que o programa abriu"),
+            ("bagged", "Levadas para o inventário"),
+            ("total", "Total dropado (não zera ao fechar)"),
+        ):
+            self.counters[name] = ctk.CTkLabel(
+                self.row(card, text), text="0", font=self.title, text_color=TEXT
+            )
+            self.counters[name].pack(side="right")
+        self.fruits_saved = self.config["fruits_total"]
         self.points(
             page, (engine.FRUIT_POINT,),
             "Segure uma fruta para o botão aparecer, clique em Marcar, passe\n"
@@ -650,6 +667,7 @@ class App:
             save_diagnostics=self.diagnostics.get(),
             bait_enabled=self.enabled.get(),
             bait_on_start=self.on_start.get(),
+            best_bait_enabled=self.best_bait.get(),
             fruit_enabled=self.store_fruits.get(),
             sell_enabled=self.sell.get(),
             sell_on_start=self.sell_start.get(),
@@ -825,7 +843,15 @@ class App:
         elapsed = self.running_total + (now - self.running_since if running else 0)
         minutes = int(elapsed // 60)
         self.set_text(self.counters["minigames"], str(self.macro.minigames))
-        self.set_text(self.counters["fruits"], str(self.macro.fruits_stored))
+        for name in ("fruits", "dropped"):
+            self.set_text(self.counters[name], str(self.macro.fruits_dropped))
+        self.set_text(self.counters["stored"], str(self.macro.fruits_stored))
+        self.set_text(self.counters["bagged"], str(self.macro.fruits_bagged))
+        total = self.config["fruits_total"]
+        self.set_text(self.counters["total"], str(total))
+        if total != self.fruits_saved:
+            self.fruits_saved = total
+            engine.save_config(self.config)
         self.set_text(self.counters["time"], f"{minutes // 60}h {minutes % 60:02d}min")
         if self.countdown is not None:
             self.set_text(self.status, "Preparando")

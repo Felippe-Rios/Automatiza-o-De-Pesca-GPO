@@ -44,18 +44,28 @@ class RelogioFalso:
 
 
 class MouseFalso:
-    """Anota os cliques em vez de clicar."""
+    """Anota os cliques em vez de clicar.
 
-    def __init__(self, ao_clicar=None) -> None:
+    Imita o Roblox: depois de um salto do mouse, o jogo so percebe o lugar novo
+    com um movimento pequeno (nudge_mouse). Sem ele, clica no lugar antigo.
+    """
+
+    def __init__(self, ao_clicar=None, ao_soltar=None) -> None:
+        self.ao_soltar = ao_soltar
         self.position = (0, 0)
+        self.visto_pelo_jogo: tuple[int, int] | None = None
         self.ao_clicar = ao_clicar
 
     def press(self, _botao) -> None:
         if self.ao_clicar is not None:
-            self.ao_clicar(self.position)
+            self.ao_clicar(self.visto_pelo_jogo or self.position)
+
+    def mexer(self) -> None:
+        self.visto_pelo_jogo = self.position
 
     def release(self, _botao) -> None:
-        pass
+        if self.ao_soltar is not None:
+            self.ao_soltar(self.visto_pelo_jogo or self.position)
 
 
 class TecladoFalso:
@@ -102,7 +112,7 @@ class TesteDoMacro(unittest.TestCase):
         self.addCleanup(pasta.cleanup)
         trocas = (
             ("time", self.relogio),
-            ("nudge_mouse", lambda: None),
+            ("nudge_mouse", lambda: self.mouse.mexer()),
             ("ROOT", Path(pasta.name)),
             ("print", lambda *partes: self.mensagens.append(" ".join(map(str, partes)))),
         )
@@ -116,7 +126,7 @@ class TesteDoMacro(unittest.TestCase):
             "frame_log": False, "save_diagnostics": False, "bait_points": {},
         } | ajustes
         macro = engine.FishingMacro(config)
-        macro.mouse_controller = mouse or MouseFalso()
+        self.mouse = macro.mouse_controller = mouse or MouseFalso()
         macro.keys = teclado or TecladoFalso()
         macro.last_log = float("inf")  # Sem as linhas de cada quadro.
         macro.enabled.set()

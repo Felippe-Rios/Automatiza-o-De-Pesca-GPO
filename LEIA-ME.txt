@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.8.2
+MACRO DE PESCA GPO 1.9
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -23,7 +23,7 @@ punicao na conta. O uso e por sua conta.
 AS TELAS
 Inicio  = ligar, contadores, o que falta marcar e historico
 Pesca   = area do minigame e controle da barra
-Iscas   = compra automatica
+Iscas   = melhor isca e compra automatica
 Frutas  = guardar frutas
 Vender  = venda automatica de peixes
 Ajustes = guia da primeira vez, imagens de diagnostico e atalhos
@@ -39,13 +39,21 @@ Ajustes, "Abrir guia". Para refazer um ponto so: tela Iscas, Frutas ou
 Vender, botao Refazer.
 
 USAR
-Fique ao lado da agua, com a vara na mao e a isca selecionada. Escolha um
+Fique ao lado da agua, com a vara na mao e a isca selecionada (ou
+ligue "Usar sempre a melhor isca" e o macro escolhe). Escolha um
 lugar com a compra de iscas a sua esquerda (aviso da tecla E) e o Comprador
 de Peixes a sua direita (aviso da tecla T).
 Deixe a janela do macro fora da area do minigame e dos botoes do jogo.
 F6: ponha o mouse sobre a agua e aperte. Liga e pausa na hora.
 Botao Iniciar: conta 3 segundos para voce levar o mouse ate a agua.
 Se faltar marcar algum ponto, o macro avisa e abre a tela certa.
+
+MELHOR ISCA (tela Iscas, nao precisa marcar pontos)
+Antes de lancar, o macro le a lista "Iscas de Pesca" e escolhe a lendaria.
+Quando ela acaba, passa para a rara e depois para a comum.
+Se acabarem todas, ele compra a comum (com a compra ligada) ou segue
+tentando. O macro nao pausa por falta de mordida: para parar, aperte F6.
+Deixe a lista de iscas visivel, sem nenhuma janela por cima.
 
 COMPRAR ISCAS
 Abra a compra no jogo (tecla E) para ver os botoes e marque os 4 pontos:
@@ -56,7 +64,10 @@ GUARDAR FRUTAS
 Deixe so a vara na hotbar, no espaco 1. Segure uma fruta para o botao
 Armazenar Frutas aparecer e marque esse ponto. Antes de cada lancamento o
 macro aperta 2; se o botao verde aparecer, guarda a fruta e volta para a
-vara (1).
+vara (1). Se o "?" da fruta estiver em outro espaco, ele tambem procura la.
+Sao 3 tentativas. Se o jogo nao aceitar (fruta repetida, por exemplo), ele
+abre o inventario com a tecla ('), arrasta a fruta para um lugar vazio e
+fecha. Se nem isso der certo, tenta de novo depois de 10 lancamentos.
 
 VENDER PEIXES
 Fique perto do Comprador de Peixes (tecla T) e marque os 6 pontos: o numero

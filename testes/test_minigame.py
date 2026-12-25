@@ -91,18 +91,16 @@ class TesteMinigame(TesteDoMacro):
     def test_tubo_andando_para_o_lado(self):
         self.assertGreater(self.jogar(JogoFalso(BRILHO_NORMAL, anda=45)), 0.95)
 
-    def test_sem_mordida_lanca_de_novo_e_depois_pausa(self):
+    def test_sem_mordida_continua_lancando(self):
         jogo = JogoFalso(BRILHO_NORMAL)
         jogo.aparece = False
         macro, tela = self.preparar(jogo)
         for _ in range(4000):
             macro.tick(tela)
             self.relogio.sleep(PASSO)
-            if not macro.enabled.is_set():
-                break
-        self.assertFalse(macro.enabled.is_set(), "nao pausou")
+        self.assertTrue(macro.enabled.is_set(), "pausou sozinho")
         self.assertEqual(macro.minigames, 0)
-        self.assertEqual(self.mensagens.count("Sem mordida. Lançando de novo."), 3)
+        self.assertGreaterEqual(self.mensagens.count("Sem mordida. Lançando de novo."), 5)
 
     def test_peixe_escondido_no_topo_continua_segurando(self):
         """O texto "Segure o clique" cobre o peixe no alto do tubo."""

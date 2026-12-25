@@ -24,11 +24,12 @@ Um minigame completo, jogado pelo macro. A barra preta acompanha a linha branca 
 ## O que ele faz
 
 - **Pesca sozinho:** lança a vara, espera o peixe morder e joga o minigame.
+- **Usa a melhor isca:** começa pela lendária, passa para a rara quando ela acaba e termina na comum.
 - **Compra iscas** a cada quantidade de lançamentos que você escolher.
-- **Guarda frutas** quando uma aparece no inventário.
+- **Guarda frutas** quando uma aparece na hotbar e conta quantas droparam. Se o jogo não aceitar, leva a fruta para o inventário.
 - **Vende os peixes** e para quando o dinheiro chega ao limite do jogo. A venda inclui os peixes raros.
 
-Comprar, guardar e vender são opcionais, e cada um pode ser ligado separadamente.
+Escolher a isca, comprar, guardar e vender são opcionais, e cada um pode ser ligado separadamente.
 
 ## Telas
 
@@ -91,7 +92,7 @@ Para testar o macro sem abrir o jogo (leva menos de um minuto):
 python -m unittest
 ```
 
-Os testes usam fotos reais do minigame, inclusive com o brilho da tela baixo, e simulam a pesca, a compra, as frutas e a venda.
+Os testes usam fotos reais do minigame, inclusive com o brilho da tela baixo, e simulam a pesca, a troca de isca, a compra, as frutas e a venda.
 
 | Arquivo | Conteúdo |
 |---|---|

@@ -75,7 +75,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bait_every_casts": 50,
     "bait_points": {},
     "bait_step_seconds": 1.2,
+    "best_bait_enabled": False,
     "fruit_enabled": False,
+    "fruits_total": 0,
     "sell_enabled": False,
     "sell_on_start": False,
     "sell_every_casts": 50,
@@ -87,7 +89,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bite_wait_seconds": 12.0,
     "recast_delay_seconds": 0.3,
     "minigame_lost_seconds": 0.8,
-    "max_empty_casts": 4,
     "loop_delay_seconds": 0.005,
     "cast_click_seconds": 0.07,
     "debug_log_seconds": 0.1,
@@ -96,7 +97,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 # Settings from older versions that no longer exist.
 REMOVED_SETTINGS = (
-    "cursor_x", "follow_cursor", "dry_run", "control_area", "line_brightness"
+    "cursor_x", "follow_cursor", "dry_run", "control_area", "line_brightness",
+    "max_empty_casts",
 )
 
 
@@ -580,6 +582,148 @@ LAST_FISH = "ultimo_peixe"
 LAST_FISH_SHIFT = 88 / 1080
 ROD_SLOT = "1"
 FRUIT_SLOT = "2"
+SLOT_KEYS = "1234567890"
+STORE_TRIES = 3
+FRUIT_RETRY_CASTS = 10
+# Hotbar and inventory, measured like the bait list (see BAIT_LIST_BOX).
+HOTBAR_BOX = (-400, 995, 800, 75)
+SLOT_STEP = 78.3
+SLOT_Y = 1040
+BAG_BOX = (-350, 455, 710, 106)
+BAG_ITEM_X, BAG_ITEM_STEP, BAG_ITEM_Y, BAG_ITEMS = -313, 85, 508, 8
+
+
+def bag_key() -> Any:
+    """The key under Esc: (') on Brazilian keyboards and (`) on American ones."""
+    if sys.platform == "win32":
+        import ctypes
+
+        code = ctypes.windll.user32.MapVirtualKeyW(0x29, 1)
+        if code:
+            return keyboard.KeyCode.from_vk(code)
+    return "'"
+
+
+BAG_KEY = bag_key()
+
+
+def slot_offset(index: int, count: int) -> float:
+    """Middle of a hotbar place, from the middle of the screen."""
+    return (index - (count - 1) / 2) * SLOT_STEP
+
+
+def hotbar_slots(image: np.ndarray) -> list[bool]:
+    """One item per place on the hotbar: True where there is a fruit.
+
+    Places are found by the white number above them. Closed, the hotbar only
+    shows the used ones; with the inventory open it shows all 10.
+    """
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    sat, val = hsv[:, :, 1], hsv[:, :, 2]
+    white, black = (val >= 200) & (sat <= 50), val <= 20
+    for count in range(len(SLOT_KEYS), 0, -1):
+        middles = [
+            round(image.shape[1] / 2 + slot_offset(index, count))
+            for index in range(count)
+        ]
+        if all(
+            12 <= np.count_nonzero(white[4:19, x - 8 : x + 8]) <= 110 for x in middles
+        ):
+            # A fruit is a black ball with a white "?" in the middle.
+            return [
+                bool(black[30:65, x - 17 : x + 17].mean() >= 0.3
+                     and white[30:60, x - 10 : x + 10].mean() >= 0.08)
+                for x in middles
+            ]
+    return []
+
+
+def free_bag_places(image: np.ndarray) -> list[tuple[int, int]]:
+    """Where to drop a fruit: the empty places after the last item."""
+    val = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)[:, :, 2]
+    middle_y = BAG_ITEM_Y - BAG_BOX[1]
+    first_free = 0
+    for index in range(BAG_ITEMS):
+        x = BAG_ITEM_X + BAG_ITEM_STEP * index - BAG_BOX[0]
+        darker = 0
+        for side in (-26, 26):
+            columns = slice(x + side - 3, x + side + 4)
+            for inner, outer in ((-26, -43), (26, 43)):
+                inside = np.median(val[middle_y + inner - 2 : middle_y + inner + 3, columns])
+                outside = np.median(val[middle_y + outer - 2 : middle_y + outer + 3, columns])
+                darker += bool(inside < 0.8 * outside)
+        if darker >= 3:  # The box of an item is darker than the inventory.
+            first_free = index + 1
+    places = [
+        (BAG_ITEM_X + BAG_ITEM_STEP * index, BAG_ITEM_Y)
+        for index in range(first_free, BAG_ITEMS)
+    ]
+    return places + [(170, 690)]  # Empty corner, if the line of items is full.
+
+
+# The bait list, measured from the middle of a 1080 px high screen. It is always
+# at the same place and grows downwards.
+BAIT_LIST_BOX = (-130, 765, 260, 170)
+BAIT_WARNING_BOX = (-130, 118, 260, 60)
+BAIT_KINDS = ("lendaria", "rara", "comum")  # From the best to the worst.
+BAIT_NAMES = {"lendaria": "lendária", "rara": "rara", "comum": "comum"}
+
+
+@dataclass
+class Bait:
+    kind: str
+    y: int  # Middle of its line inside BAIT_LIST_BOX.
+    selected: bool
+
+
+def bait_kind(text: np.ndarray) -> str:
+    """Tell the bait by the colors of its name (HSV crop)."""
+    colored = (text[:, :, 1] >= 90) & (text[:, :, 2] >= 120)
+    if np.count_nonzero(colored) < 40:
+        return "comum"  # Only white letters.
+    # The rare name has a single color; the legendary one is a rainbow.
+    amounts = np.histogram(text[:, :, 0][colored], bins=6, range=(0, 180))[0]
+    colors = np.count_nonzero(amounts >= 0.06 * amounts.sum())
+    return "lendaria" if colors >= 3 else "rara"
+
+
+def find_baits(image: np.ndarray) -> list[Bait]:
+    """Read the lines of the bait list, from top to bottom."""
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    gray = ((sat <= 45) & (val >= 25) & (val <= 120))[:, 15:245].mean(axis=1)
+    yellow = (hue >= 8) & (hue <= 38) & (sat >= 130) & (val >= 120)
+    frame = yellow[:, 15:245].mean(axis=1)
+    baits = []
+    rows = np.flatnonzero(gray >= 0.15)
+    for group in np.split(rows, np.where(np.diff(rows) > 1)[0] + 1):
+        # Above and below the letters, the line is gray from side to side.
+        solid = group[gray[group] >= 0.8]
+        if solid.size < 8 or not 24 <= solid[-1] - solid[0] + 1 <= 42:
+            continue
+        top, bottom = int(solid[0]), int(solid[-1])
+        above = frame[max(0, top - 6) : top + 2].max()
+        below = frame[bottom - 1 : bottom + 7].max()
+        baits.append(Bait(
+            kind=bait_kind(hsv[top + 3 : bottom - 2, 25:200]),
+            y=(top + bottom) // 2,
+            selected=bool(min(above, below) >= 0.35),
+        ))
+    return baits
+
+
+def is_bait_warning(image: np.ndarray) -> bool:
+    """True when the red "Please select a bait!" is written in the crop."""
+    hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    red = ((hue >= 172) | (hue <= 6)) & (sat >= 80) & (val >= 170)
+    columns = np.flatnonzero(np.count_nonzero(red, axis=0) >= 2)
+    if columns.size == 0:
+        return False
+    first, last = int(columns[0]), int(columns[-1])
+    width = last - first + 1
+    centered = abs((first + last) / 2 - image.shape[1] / 2) <= 15
+    return 170 <= width <= 235 and centered and columns.size >= 0.55 * width
 
 
 class BuyAborted(Exception):
@@ -722,7 +866,6 @@ class FishingMacro:
         self.state = "READY"
         self.state_time = time.monotonic()
         self.cast_point: tuple[int, int] | None = None
-        self.empty_casts = 0
         self.last_log = 0.0
         self.log_file = None
         self.target_history: deque[tuple[float, int]] = deque(maxlen=64)
@@ -736,13 +879,20 @@ class FishingMacro:
         self.control_candidate_since: float | None = None
         self.control_candidate_last_seen: float | None = None
         self.casts_since_buy = 0
-        self.fruit_blocked = False
+        self.fruit_pause = 0
         self.casts_since_sell = 0
         self.sell_blocked = False
         self.minigames = 0
         self.tube_x: int | None = None
         self.line_seen: tuple[float, int] | None = None
+        self.fruits_dropped = 0
         self.fruits_stored = 0
+        self.fruits_bagged = 0
+        self.fruit_waiting = False
+        self.bait_in_use: str | None = None
+        self.bought_for_empty = False
+        self.empty_told = False
+        self.warning_checked = 0.0
         self.keys = keyboard.Controller()
         self.closing = threading.Event()
 
@@ -763,9 +913,11 @@ class FishingMacro:
                 print("Macro pausado.")
                 return
             self.cast_point = tuple(self.mouse_controller.position)
-            self.empty_casts = 0
-            self.fruit_blocked = False
+            self.fruit_pause = 0
             self.sell_blocked = False
+            self.bait_in_use = None
+            self.bought_for_empty = False
+            self.empty_told = False
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
@@ -795,9 +947,13 @@ class FishingMacro:
         with self.input_lock:
             if not self.enabled.is_set():
                 return
-            if self.cast_point is not None:
-                self.mouse_controller.position = self.cast_point
             self.set_holding(False)
+            if self.cast_point is not None:
+                # Without the nudge and the pause, the game still sees the mouse
+                # on the last button and the click lands there, not on the water.
+                self.mouse_controller.position = self.cast_point
+                nudge_mouse()
+                time.sleep(0.15)
             self.mouse_controller.press(Button.left)
             time.sleep(float(self.config["cast_click_seconds"]))
             self.mouse_controller.release(Button.left)
@@ -980,8 +1136,12 @@ class FishingMacro:
     def click_at(self, sct: mss.mss, name: str) -> None:
         if not self.enabled.is_set():
             raise BuyAborted
-        x, y = self.screen_point(sct, name)
-        self.mouse_controller.position = (x, y)
+        self.click_pixel(self.screen_point(sct, name))
+
+    def click_pixel(self, position: tuple[int, int]) -> None:
+        if not self.enabled.is_set():
+            raise BuyAborted
+        self.mouse_controller.position = position
         nudge_mouse()
         time.sleep(0.15)
         self.mouse_controller.press(Button.left)
@@ -1046,6 +1206,87 @@ class FishingMacro:
         self.casts_since_buy = 0
         print("Compra encerrada. Voltando a pescar.")
 
+    def grab_centered(
+        self, sct: mss.mss, box: tuple[int, int, int, int]
+    ) -> np.ndarray:
+        """Crop measured from the top middle, as if the screen had 1080 rows."""
+        monitor = sct.monitors[1]
+        scale = monitor["height"] / 1080
+        left, top, width, height = box
+        area = {
+            "left": monitor.get("left", 0) + monitor["width"] // 2 + round(left * scale),
+            "top": monitor.get("top", 0) + round(top * scale),
+            "width": round(width * scale),
+            "height": round(height * scale),
+        }
+        image = np.asarray(sct.grab(area))[:, :, :3]
+        if image.shape[:2] != (height, width):
+            image = cv2.resize(image, (width, height))
+        return image
+
+    def read_baits(self, sct: mss.mss, seconds: float = 1.5) -> list[Bait]:
+        """Bait list after it stops changing; it fades in after a talk."""
+        end = time.monotonic() + seconds
+        before: list[Bait] = []
+        while True:
+            baits = find_baits(self.grab_centered(sct, BAIT_LIST_BOX))
+            if baits and baits == before:
+                return baits
+            if time.monotonic() >= end:
+                return []
+            before = baits
+            self.wait(0.1)
+
+    def choose_best_bait(self, sct: mss.mss) -> None:
+        """Select the best bait of the list, unless it is already selected."""
+        for _ in range(3):
+            baits = self.read_baits(sct)
+            if not baits:
+                return  # The red warning tells when there is really no bait.
+            best = min(baits, key=lambda bait: BAIT_KINDS.index(bait.kind))
+            if best.selected:
+                if self.bait_in_use != best.kind:
+                    self.bait_in_use = best.kind
+                    print(f"Usando a isca {BAIT_NAMES[best.kind]}.")
+                return
+            # A click on the selected bait could turn it off, so the macro
+            # only clicks when the yellow frame is not there.
+            self.release_mouse()
+            monitor = sct.monitors[1]
+            y = (BAIT_LIST_BOX[1] + best.y) * monitor["height"] / 1080
+            self.click_pixel((
+                monitor.get("left", 0) + monitor["width"] // 2,
+                monitor.get("top", 0) + round(y),
+            ))
+            self.wait(0.5)
+        baits = self.read_baits(sct)
+        if not any(bait.selected for bait in baits):
+            print("Não consegui escolher a isca. Tento de novo no próximo lançamento.")
+
+    def check_bait_warning(self, sct: mss.mss) -> None:
+        """React to "Please select a bait!" instead of waiting for a bite."""
+        if not is_bait_warning(self.grab_centered(sct, BAIT_WARNING_BOX)):
+            return
+        try:
+            baits = self.read_baits(sct, 0.8)
+        except BuyAborted:
+            return
+        if any(bait.selected for bait in baits):
+            return  # The warning of the last cast is still fading away.
+        if baits:
+            print("O jogo pediu uma isca. Escolhendo a melhor.")
+        elif bool(self.config["bait_enabled"]) and not self.bought_for_empty:
+            print("As iscas acabaram.")
+            self.bought_for_empty = True
+            self.casts_since_buy = int(self.config["bait_every_casts"])
+        else:
+            # Keep casting every few seconds: a new bait may show up.
+            if not self.empty_told:
+                self.empty_told = True
+                print("As iscas acabaram. Continuo tentando.")
+            return
+        self.recast(sct)
+
     def store_button_visible(self, sct: mss.mss) -> bool:
         x, y = point_to_screen(
             self.config["bait_points"][FRUIT_POINT], sct.monitors[1]
@@ -1062,34 +1303,141 @@ class FishingMacro:
             self.wait(0.05)
         return False
 
+    def read_hotbar(self, sct: mss.mss) -> list[bool]:
+        return hotbar_slots(self.grab_centered(sct, HOTBAR_BOX))
+
+    def wait_bag(self, sct: mss.mss, opened: bool) -> bool:
+        """The hotbar shows its 10 places only while the inventory is open."""
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            slots = self.read_hotbar(sct)
+            if slots and (len(slots) == len(SLOT_KEYS)) == opened:
+                return True
+            self.wait(0.05)
+        return False
+
+    def hold_fruit(self, sct: mss.mss) -> bool:
+        """Put the fruit in the hand; its green button tells it is there."""
+        if self.store_button_visible(sct):
+            return True
+        keys = FRUIT_SLOT
+        if any(self.read_hotbar(sct)):
+            # There is a fruit, but the closed hotbar does not tell its key.
+            keys = SLOT_KEYS[1:]
+        for key in keys:
+            self.tap(key)
+            if self.wait_store_button(sct, True, 0.8):
+                return True
+            # An empty slot ignores the key. Any other item is put away by
+            # the second press, so the macro never clicks while holding it.
+            self.tap(key)
+            self.wait(0.2)
+        return False
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int]) -> None:
+        """Hold the click on one place and let it go on another."""
+        if not self.enabled.is_set():
+            raise BuyAborted
+        self.mouse_controller.position = start
+        nudge_mouse()
+        self.wait(0.2)
+        self.mouse_controller.press(Button.left)
+        try:
+            self.wait(0.2)
+            for step in range(1, 16):
+                self.mouse_controller.position = (
+                    start[0] + round((end[0] - start[0]) * step / 15),
+                    start[1] + round((end[1] - start[1]) * step / 15),
+                )
+                nudge_mouse()
+                self.wait(0.02)
+            self.wait(0.25)
+        finally:
+            self.mouse_controller.release(Button.left)
+
+    def centered_pixel(self, sct: mss.mss, x: float, y: float) -> tuple[int, int]:
+        """Screen pixel of a place measured like in grab_centered."""
+        monitor = sct.monitors[1]
+        scale = monitor["height"] / 1080
+        return (
+            monitor.get("left", 0) + monitor["width"] // 2 + round(x * scale),
+            monitor.get("top", 0) + round(y * scale),
+        )
+
+    def move_fruit_to_bag(self, sct: mss.mss) -> bool:
+        """Drag the fruit from the hotbar to an empty place of the inventory."""
+        self.tap(BAG_KEY)
+        if not self.wait_bag(sct, True):
+            print("O inventário não abriu.")
+            return False
+        self.wait(0.4)
+        moved = False
+        for attempt in range(3):
+            slots = self.read_hotbar(sct)
+            if True not in slots:
+                break
+            index = slots.index(True)
+            places = free_bag_places(self.grab_centered(sct, BAG_BOX))
+            self.drag(
+                self.centered_pixel(sct, slot_offset(index, len(slots)), SLOT_Y),
+                self.centered_pixel(sct, *places[attempt % len(places)]),
+            )
+            self.wait(0.6)
+            slots = self.read_hotbar(sct)
+            if len(slots) == len(SLOT_KEYS) and not slots[index]:
+                moved = True
+                break
+        if not moved:
+            self.save_screen(sct, "fruta")
+        for _ in range(2):
+            self.tap(BAG_KEY)
+            if self.wait_bag(sct, False):
+                break
+        return moved
+
     def store_fruit(self, sct: mss.mss) -> None:
-        """Hold slot 2 and, if it is a fruit, store it and take the rod back."""
+        """Store a dropped fruit, or keep it in the inventory if it is refused."""
         if FRUIT_POINT not in self.config["bait_points"]:
             self.enabled.clear()
             print("Marque o botão Armazenar Frutas na tela Frutas. Macro pausado.")
             return
         self.release_mouse()
-        if not self.store_button_visible(sct):
-            self.tap(FRUIT_SLOT)
-            if not self.wait_store_button(sct, True, 0.8):
-                # An empty slot ignores the key. Any other item is put away by
-                # the second press, so the macro never clicks while holding it.
-                self.tap(FRUIT_SLOT)
-                self.wait(0.2)
-                return
-        print("Fruta encontrada. Guardando...")
-        self.wait(0.2)
-        self.click_at(sct, FRUIT_POINT)
-        stored = self.wait_store_button(sct, False, 2.5)
+        if len(self.read_hotbar(sct)) == len(SLOT_KEYS):
+            self.tap(BAG_KEY)  # The inventory was left open.
+            self.wait_bag(sct, False)
+        if not self.hold_fruit(sct):
+            self.fruit_waiting = False
+            return
+        if not self.fruit_waiting:
+            # A fruit that could not be stored stays there: count it only once.
+            self.fruit_waiting = True
+            self.fruits_dropped += 1
+            self.config["fruits_total"] += 1
+            print(f"Dropou uma fruta! Frutas até agora: {self.fruits_dropped}.")
+        stored = False
+        for attempt in range(1, STORE_TRIES + 1):
+            print(f"Guardando a fruta (tentativa {attempt} de {STORE_TRIES})...")
+            self.wait(0.2)
+            self.click_at(sct, FRUIT_POINT)
+            stored = self.wait_store_button(sct, False, 2.0)
+            if stored:
+                break
         self.tap(ROD_SLOT)
         self.wait(0.6)
         if stored:
             self.fruits_stored += 1
+            self.fruit_waiting = False
             print("Fruta guardada. Voltando a pescar.")
+            return
+        print("A fruta não foi guardada. Levando para o inventário...")
+        if self.move_fruit_to_bag(sct):
+            self.fruits_bagged += 1
+            self.fruit_waiting = False
+            print("Fruta no inventário. Voltando a pescar.")
         else:
-            self.fruit_blocked = True
-            print("A fruta não foi guardada (armazenamento cheio?). "
-                  "Não vou tentar de novo até você reiniciar com F6.")
+            self.fruit_pause = FRUIT_RETRY_CASTS
+            print("Não consegui mover a fruta. Tento de novo daqui a "
+                  f"{FRUIT_RETRY_CASTS} lançamentos.")
 
     def grab_near(
         self, sct: mss.mss, name: str, left: int, top: int, right: int, bottom: int
@@ -1218,14 +1566,17 @@ class FishingMacro:
         return sold, True
 
     def save_sale_error(self, sct: mss.mss) -> None:
-        """Keep a picture of the screen to find out why a sale step failed."""
+        self.save_screen(sct, "venda")
+
+    def save_screen(self, sct: mss.mss, name: str) -> None:
+        """Keep a picture of the screen to find out why a step failed."""
         folder = ROOT / "diagnostico"
         folder.mkdir(exist_ok=True)
         image = np.asarray(sct.grab(sct.monitors[1]))[:, :, :3]
         cv2.imencode(".png", image)[1].tofile(
-            str(folder / f"venda_{time.strftime('%Y%m%d_%H%M%S')}.png")
+            str(folder / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.png")
         )
-        for old in sorted(folder.glob("venda_*.png"))[:-5]:
+        for old in sorted(folder.glob(f"{name}_*.png"))[:-5]:
             old.unlink()
 
     def sell_fish(self, sct: mss.mss) -> None:
@@ -1297,7 +1648,9 @@ class FishingMacro:
         print(f"Venda encerrada ({sold} tipos de peixe). Voltando a pescar.")
 
     def recast(self, sct: mss.mss, starting: bool = False) -> None:
-        if bool(self.config["fruit_enabled"]) and not self.fruit_blocked:
+        if self.fruit_pause > 0:
+            self.fruit_pause -= 1
+        elif bool(self.config["fruit_enabled"]):
             try:
                 self.store_fruit(sct)
             except BuyAborted:
@@ -1320,6 +1673,11 @@ class FishingMacro:
                     self.buy_bait(sct)
                 except BuyAborted:
                     print("Compra interrompida.")
+        if bool(self.config["best_bait_enabled"]):
+            try:
+                self.choose_best_bait(sct)
+            except BuyAborted:
+                print("Escolha da isca interrompida.")
         self.click_cast()
 
     def save_frame(self, sct: mss.mss) -> None:
@@ -1403,18 +1761,21 @@ class FishingMacro:
                 self.control_missing_since = (
                     None if vision.control_y is not None else now
                 )
-                self.empty_casts = 0
+                self.bought_for_empty = False
+                self.empty_told = False
             elif not minigame_active and now - self.state_time >= float(
                 self.config["bite_wait_seconds"]
             ):
-                self.empty_casts += 1
-                if self.empty_casts >= int(self.config["max_empty_casts"]):
-                    self.enabled.clear()
-                    self.release_mouse()
-                    print("Nenhum peixe mordeu depois de vários lançamentos. Macro pausado.")
-                    return
                 print("Sem mordida. Lançando de novo.")
                 self.recast(sct)
+            elif (
+                bool(self.config["best_bait_enabled"])
+                and not visible
+                and now - self.state_time >= 0.4
+                and now - self.warning_checked >= 0.3
+            ):
+                self.warning_checked = now
+                self.check_bait_warning(sct)
             return
 
         if self.state == "REELING":
