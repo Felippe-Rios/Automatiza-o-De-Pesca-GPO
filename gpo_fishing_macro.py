@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,9 @@ import mss
 import numpy as np
 from pynput import keyboard, mouse
 from pynput.mouse import Button
+
+import gpo_merchant as merchant
+import gpo_sale as sale
 
 
 CONFIG_NAME = "gpo_fishing_config.json"
@@ -81,8 +86,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sell_enabled": False,
     "sell_on_start": False,
     "sell_every_casts": 50,
+    "sell_rarities": ["comum", "rara"],
     "sell_step_seconds": 0.6,
     "money_full_width": 0.086,
+    "merchant_enabled": False,
+    "merchant_items": {},
+    "merchant_test": False,
     "config_version": 3,
     "area_calibrated": False,
     "setup_done": False,
@@ -680,14 +689,23 @@ LAST_FISH = "ultimo_peixe"
 LAST_FISH_SHIFT = 88 / 1080
 ROD_SLOT = "1"
 FRUIT_SLOT = "2"
+PHONE_SLOT = "2"  # Only with the merchant on; then the fruit falls in the 3.
+FRUIT_SLOT_WITH_PHONE = "3"
 SLOT_KEYS = "1234567890"
 STORE_TRIES = 3
 FRUIT_RETRY_CASTS = 10
 NO_BITE_WARNING = 10
+MERCHANT_TRIES = 4  # In each visit of the merchant (he stays for 10 minutes).
+MERCHANT_RETRY_SECONDS = 60.0
+SHOP_FOLDER = "lojas"  # Pictures of each visit to the merchant.
+SHOP_VISITS_KEPT = 50
+MERCHANT_MAX_BUYS = 30  # Of one item in one visit, even with no limit set.
 # Hotbar and inventory, measured like the bait list (see BAIT_LIST_BOX).
 HOTBAR_BOX = (-400, 995, 800, 75)
 SLOT_STEP = 78.3
 SLOT_Y = 1040
+MONEY_LEFT, MONEY_RIGHT = -46, 194  # Around the calibrated money point.
+MAX_BLIND_SALES = 40  # One by one, when the money cannot be read.
 BAG_BOX = (-350, 455, 710, 106)
 BAG_ITEM_X, BAG_ITEM_STEP, BAG_ITEM_Y, BAG_ITEMS = -313, 85, 508, 8
 
@@ -735,6 +753,37 @@ def hotbar_slots(image: np.ndarray) -> list[bool]:
                 for x in middles
             ]
     return []
+
+
+def slots_in_hand(image: np.ndarray, count: int) -> list[int]:
+    """Which places of the hotbar look chosen (0 is the first one shown).
+
+    Its frame is pure white; the frames of the others are see-through.
+    """
+    light = image.min(axis=2)
+    chosen = []
+    for index in range(count):
+        x = round(image.shape[1] / 2 + slot_offset(index, count))
+        sides = [
+            light[25:62, x + first : x + first + 12].max(axis=1) for first in (-34, 22)
+        ]
+        if np.median(np.concatenate(sides)) >= 225:
+            chosen.append(index)
+    return chosen
+
+
+def is_phone(image: np.ndarray, index: int, count: int) -> bool:
+    """True when that place of the hotbar has the brown Snail Phone.
+
+    Clicking with a fruit in the hand would eat it, so this is checked first.
+    """
+    x = round(image.shape[1] / 2 + slot_offset(index, count))
+    picture = np.ascontiguousarray(image[18:62, x - 18 : x + 18])
+    hsv = cv2.cvtColor(picture, cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    brown = (hue >= 4) & (hue <= 13) & (sat >= 90) & (sat <= 165) & (val >= 70) & (val <= 170)
+    white = (sat <= 40) & (val >= 220)
+    return bool(brown.mean() >= 0.17 and white.mean() >= 0.03)
 
 
 def free_bag_places(image: np.ndarray) -> list[tuple[int, int]]:
@@ -823,6 +872,25 @@ def is_bait_warning(image: np.ndarray) -> bool:
     width = last - first + 1
     centered = abs((first + last) / 2 - image.shape[1] / 2) <= 15
     return 170 <= width <= 235 and centered and columns.size >= 0.55 * width
+
+
+_talk = threading.local()
+
+
+@contextmanager
+def talking_about(section: str) -> Iterator[None]:
+    """Mark what is printed inside the "with" as part of that section."""
+    before = current_section()
+    _talk.section = section
+    try:
+        yield
+    finally:
+        _talk.section = before
+
+
+def current_section() -> str:
+    """Section of the messages of this thread: "pesca" or "mercante"."""
+    return getattr(_talk, "section", "pesca")
 
 
 class BuyAborted(Exception):
@@ -945,6 +1013,15 @@ def card_changed(before: np.ndarray, after: np.ndarray) -> bool:
     return int(np.count_nonzero(lost | added)) >= 6
 
 
+def picture_changed(before: np.ndarray, after: np.ndarray) -> bool:
+    """True when the letters of a small crop are different."""
+    old = np.minimum(before[:, :, 1], before[:, :, 2])
+    new = np.minimum(after[:, :, 1], after[:, :, 2])
+    lost = (old >= 215) & (new <= 160)
+    added = (new >= 215) & (old <= 160)
+    return int(np.count_nonzero(lost | added)) >= 6
+
+
 def is_store_button(image: np.ndarray) -> bool:
     """True when the crop has the green of the Armazenar Frutas button."""
     hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
@@ -981,6 +1058,7 @@ class FishingMacro:
         self.fruit_pause = 0
         self.casts_since_sell = 0
         self.sell_blocked = False
+        self.list_at_end = False
         self.minigames = 0
         self.no_bites = 0
         self.tube_x: int | None = None
@@ -997,6 +1075,17 @@ class FishingMacro:
         self.bought_for_empty = False
         self.empty_told = False
         self.warning_checked = 0.0
+        self.reader = merchant.Reader()
+        self.shop_stamp, self.shop_photos = "", 0
+        self.shop_seen: set[str] = set()
+        self.items_bought = 0
+        self.bought_names: dict[str, int] = {}
+        self.shops_visited = 0
+        self.merchant_visit: int | None = None
+        self.merchant_done = False
+        self.merchant_tries = 0
+        self.merchant_next = 0.0
+        self.merchant_counts: dict[str, int] = {}
         self.keys = keyboard.Controller()
         self.closing = threading.Event()
 
@@ -1022,6 +1111,9 @@ class FishingMacro:
             self.bait_in_use = None
             self.bought_for_empty = False
             self.empty_told = False
+            self.merchant_done = False  # The choices may have changed.
+            self.merchant_tries = 0
+            self.merchant_next = 0.0
             self.reset_minigame_candidates()
             self.target_history.clear()
             self.control_history.clear()
@@ -1269,15 +1361,19 @@ class FishingMacro:
                 raise BuyAborted
             time.sleep(0.02)
 
-    def screen_point(self, sct: mss.mss, name: str) -> tuple[int, int]:
+    def screen_point(
+        self, sct: mss.mss, name: str | tuple[int, int]
+    ) -> tuple[int, int]:
         """Pixel position of a calibrated point (or of the last fish button)."""
         monitor = sct.monitors[1]
+        if isinstance(name, tuple):
+            return name  # Already a place on the screen.
         if name == LAST_FISH:
             x, y = self.screen_point(sct, "vender_tudo")
             return x + round(LAST_FISH_SHIFT * monitor["height"]), y
         return point_to_screen(self.config["bait_points"][name], monitor)
 
-    def click_at(self, sct: mss.mss, name: str) -> None:
+    def click_at(self, sct: mss.mss, name: str | tuple[int, int]) -> None:
         if not self.enabled.is_set():
             raise BuyAborted
         self.click_pixel(self.screen_point(sct, name))
@@ -1464,10 +1560,11 @@ class FishingMacro:
         """Put the fruit in the hand; its green button tells it is there."""
         if self.store_button_visible(sct):
             return True
-        keys = FRUIT_SLOT
+        phone = PHONE_SLOT if bool(self.config["merchant_enabled"]) else ""
+        keys = FRUIT_SLOT_WITH_PHONE if phone else FRUIT_SLOT
         if any(self.read_hotbar(sct)):
             # There is a fruit, but the closed hotbar does not tell its key.
-            keys = SLOT_KEYS[1:]
+            keys = SLOT_KEYS[1:].replace(phone, "")
         for key in keys:
             self.tap(key)
             if self.wait_store_button(sct, True, 0.8):
@@ -1590,7 +1687,8 @@ class FishingMacro:
                   f"{FRUIT_RETRY_CASTS} lançamentos.")
 
     def grab_near(
-        self, sct: mss.mss, name: str, left: int, top: int, right: int, bottom: int
+        self, sct: mss.mss, name: str | tuple[int, int],
+        left: int, top: int, right: int, bottom: int,
     ) -> np.ndarray:
         """Screenshot of a box around a calibrated point (offsets in pixels)."""
         x, y = self.screen_point(sct, name)
@@ -1634,6 +1732,16 @@ class FishingMacro:
         limit = float(self.config["money_full_width"]) * sct.monitors[1]["height"]
         return number.shape[1] >= limit
 
+    def read_money_value(self, sct: mss.mss) -> int | None:
+        """The money as a number; None when it is hidden or not clear."""
+        for _ in range(3):
+            image = self.grab_near(sct, MONEY_POINT, MONEY_LEFT, -18, MONEY_RIGHT, 18)
+            value = sale.money_value(image, self.reader.read)
+            if value is not None:
+                return value
+            self.wait(0.15)
+        return None
+
     def find_sell_button(self, sct: mss.mss, seconds: float) -> str | None:
         """Which Vender Tudo is on screen: first of the list, centered or none."""
         end = time.monotonic() + seconds
@@ -1658,7 +1766,9 @@ class FishingMacro:
         print("A confirmação não fechou. Macro pausado; confira o ponto Aceitar.")
         raise BuyAborted
 
-    def sale_done(self, sct: mss.mss, button: str, before: np.ndarray) -> bool:
+    def sale_done(
+        self, sct: mss.mss, button: str | tuple[int, int], before: np.ndarray
+    ) -> bool:
         """Wait until the fish card changes; False if the game refused the sale."""
         end = time.monotonic() + 1.5
         while time.monotonic() < end:
@@ -1715,6 +1825,161 @@ class FishingMacro:
             sold += int(done)
         return sold, True
 
+    def show_money(self, sct: mss.mss) -> None:
+        """Close only the talk: the list stays open and the money comes back.
+
+        Then the sale can stop as soon as the money reaches the maximum.
+        """
+        for _ in range(2):
+            if not self.wait_sell_step(sct, "continuar", True, 1.0):
+                return
+            self.click_at(sct, "continuar")
+            if self.wait_sell_step(sct, "continuar", False, 1.5):
+                self.wait(0.4)
+                return
+
+    def look_at_fish(self, sct: mss.mss) -> list[tuple[str | None, tuple[int, int]]]:
+        """Rarity and button place of the fish on screen, after two equal looks."""
+        before = None
+        for _ in range(10):
+            fish = sale.find_fish(self.grab_centered(sct, sale.LIST_BOX))
+            if fish == before:
+                break
+            before = fish
+            self.wait(0.1)
+        else:
+            return []
+        left, top = sale.LIST_BOX[:2]
+        return [
+            (one.rarity, self.centered_pixel(sct, left + one.x, top + one.y))
+            for one in fish
+        ]
+
+    def turn_wheel(self, sct: mss.mss, place: tuple[int, int], step: int) -> None:
+        """One step of the mouse wheel over a list (1 goes up, -1 goes down)."""
+        self.mouse_controller.position = self.centered_pixel(sct, *place)
+        nudge_mouse()
+        self.wait(0.15)
+        self.mouse_controller.scroll(0, step)
+        self.wait(0.5)
+
+    def scroll_fish(self, sct: mss.mss, step: int) -> bool:
+        """Scroll the fish list; False when it was already at the end."""
+        def cards() -> list[tuple[tuple[int, int], np.ndarray]]:
+            return [
+                (place, self.grab_near(sct, place, *CARD_BOX))
+                for _rarity, place in self.look_at_fish(sct)
+            ]
+
+        before = cards()
+        self.turn_wheel(sct, sale.LIST_MIDDLE, step)
+        after = cards()
+        return len(before) != len(after) or any(
+            abs(old[0][1] - new[0][1]) > 4 or card_changed(old[1], new[1])
+            for old, new in zip(before, after)
+        )
+
+    def sell_chosen_fish(self, sct: mss.mss, chosen: set[str]) -> tuple[int, bool]:
+        """Sell only the chosen rarities; the others stay in the list.
+
+        A fish with an unclear frame counts as not chosen. Returns the same
+        as sell_listed_fish.
+        """
+        result = self.sell_from_list(sct, chosen)
+        # At the end of the list the wheel may move the camera. The search
+        # gives one extra step up, so it also has to give one extra down.
+        for _ in range(20):
+            if self.list_at_end or not self.scroll_fish(sct, -1):
+                break
+        return result
+
+    def sell_from_list(self, sct: mss.mss, chosen: set[str]) -> tuple[int, bool]:
+        sold = refused = blind = highest = 0
+        clicked: list[np.ndarray] = []
+        priced: tuple[np.ndarray, int] | None = None  # A price card and its value.
+        can_read = self.reader.ready()
+        for _ in range(4):  # Sales move the list, so look at it all again.
+            sold_before = sold
+            self.list_at_end = False
+            for _ in range(20):
+                if not self.scroll_fish(sct, 1):
+                    break
+            for _ in range(MAX_SELL_CLICKS * 5):
+                number = self.read_money(sct)
+                if number is not None and self.money_full(sct, number):
+                    print("O dinheiro chegou a 1 milhão. Parando a venda.")
+                    return sold, False
+                rarity, place = next(
+                    ((kind, spot) for kind, spot in self.look_at_fish(sct)
+                     if kind in chosen or chosen >= set(sale.RARITIES)),
+                    (None, None),
+                )
+                if place is None:
+                    if not self.scroll_fish(sct, -1):
+                        self.list_at_end = True
+                        break
+                    continue
+                money = self.read_money_value(sct) if can_read else None
+                if money is not None:
+                    # Selling never lowers the money: a lower value is a bad read.
+                    highest = money = max(money, highest)
+                card = self.grab_near(sct, place, *CARD_BOX)
+                price_card = self.grab_near(sct, place, *PRICE_BOX)
+                price = None
+                if priced is not None and not picture_changed(priced[0], price_card):
+                    price = priced[1]
+                if money is not None:
+                    sell_all = sale.fits_all(rarity, price, money)
+                else:
+                    sell_all = not can_read
+                    if not sell_all:
+                        blind += 1
+                        if blind > MAX_BLIND_SALES:
+                            print("Não consegui ler o dinheiro. Vendi só alguns "
+                                  "peixes, um por vez, e continuo na próxima.")
+                            return sold, False
+                if money is None:
+                    # Without the money, only the card tells if it was sold.
+                    if any(not card_changed(old, card) for old in clicked):
+                        refused += 1
+                        if refused >= 2:
+                            return max(0, sold - 1), True
+                    else:
+                        clicked.append(card)
+                done, now = self.sell_at(sct, place, card, sell_all)
+                if money is not None and now is not None:
+                    done = now > money
+                    if done and not sell_all:
+                        priced = price_card, now - money
+                        print(f"Vendi 1 peixe por {now - money:,} Peli "
+                              "para não passar de 1 milhão.".replace(",", "."))
+                if done:
+                    sold += 1
+                    refused = 0 if money is not None else refused
+                elif money is not None:
+                    refused += 1
+                    if refused >= 2:
+                        return sold, True
+            if sold == sold_before:
+                break
+        return sold, False
+
+    def sell_at(
+        self, sct: mss.mss, place: tuple[int, int], card: np.ndarray, sell_all: bool
+    ) -> tuple[bool, int | None]:
+        """Click Sell All or Sell [1]; tell if it sold and the money after it."""
+        x, y = place
+        if not sell_all:
+            y -= round(sale.SELL_ONE_ABOVE * sct.monitors[1]["height"] / 1080)
+        self.click_at(sct, (x, y))
+        self.accept_sale(sct)
+        self.wait(float(self.config["sell_step_seconds"]))
+        done = self.sale_done(sct, place, card)
+        number = self.read_money(sct)
+        if number is not None and self.money_full(sct, number):
+            return True, None
+        return done, self.read_money_value(sct) if self.reader.ready() else None
+
     def save_sale_error(self, sct: mss.mss) -> None:
         self.save_screen(sct, "venda")
 
@@ -1768,7 +2033,12 @@ class FishingMacro:
             print("A lista de peixes não abriu. Macro pausado; confira os pontos.")
             return
         self.wait(0.5)
-        sold, refused = self.sell_listed_fish(sct)
+        self.show_money(sct)
+        chosen = set(self.config["sell_rarities"])
+        if chosen >= set(sale.RARITIES) and not self.reader.ready():
+            sold, refused = self.sell_listed_fish(sct)
+        else:
+            sold, refused = self.sell_chosen_fish(sct, chosen)
         if refused:
             self.save_sale_error(sct)
         self.click_at(sct, "fechar")
@@ -1795,9 +2065,295 @@ class FishingMacro:
                 print("O dinheiro chegou a 1 milhão durante a venda.")
             else:
                 print("O jogo recusou a venda. Vou tentar de novo na próxima vez.")
-        print(f"Venda encerrada ({sold} tipos de peixe). Voltando a pescar.")
+        print(f"Venda encerrada ({sold} vendas). Voltando a pescar.")
+
+    # ---- Traveling Merchant ----
+
+    def shop_window(self, sct: mss.mss) -> str | None:
+        return merchant.open_window(self.grab_centered(sct, merchant.SHOP_BOX))
+
+    def wait_shop(
+        self, sct: mss.mss, wanted: tuple[str | None, ...], seconds: float
+    ) -> str | None:
+        """Wait until one of the windows shows up; answer the one that is open."""
+        end = time.monotonic() + seconds
+        while True:
+            window = self.shop_window(sct)
+            if window in wanted or time.monotonic() >= end:
+                return window
+            self.wait(0.1)
+
+    def click_shop(self, sct: mss.mss, place: tuple[int, int]) -> None:
+        self.click_pixel(self.centered_pixel(sct, *place))
+
+    def hold_slot(self, sct: mss.mss, index: int) -> bool:
+        """Put one of the first hotbar places in the hand and check it.
+
+        The key of an item that is already in the hand puts it away, so the
+        hotbar is read before every press.
+        """
+        for _ in range(3):
+            end = time.monotonic() + 1.0
+            while time.monotonic() < end:
+                image = self.grab_centered(sct, HOTBAR_BOX)
+                count = len(hotbar_slots(image))
+                if index in slots_in_hand(image, count):
+                    return True
+                self.wait(0.1)
+            if count > index:
+                self.tap(SLOT_KEYS[index])
+        return False
+
+    def close_shop(self, sct: mss.mss) -> bool:
+        """Close whatever window of the phone is open, without buying."""
+        places = {
+            "question": merchant.DECLINE,
+            "shop": merchant.CLOSE_SHOP,
+            "alerts": merchant.CLOSE_ALERTS,
+        }
+        for _ in range(6):
+            window = self.shop_window(sct)
+            if window is None:
+                # After a refused purchase the shop takes a moment to return.
+                if self.wait_shop(sct, tuple(places), 0.8) is None:
+                    return True
+                continue
+            self.click_shop(sct, places[window])
+            self.wait(0.6)
+        return False
+
+    def merchant_due(self) -> bool:
+        """True when the merchant should be there and was not visited yet."""
+        visit = merchant.visit_window(time.time())
+        if visit is None:
+            return False
+        if visit != self.merchant_visit:
+            self.merchant_visit = visit
+            self.merchant_done = False
+            self.merchant_tries = 0
+            self.merchant_next = 0.0
+            self.merchant_counts = {}
+        return (
+            not self.merchant_done
+            and self.merchant_tries < MERCHANT_TRIES
+            and time.monotonic() >= self.merchant_next
+        )
+
+    def open_shop(self, sct: mss.mss) -> str | None:
+        """Use the Snail Phone; answer the window that opened."""
+        phone = SLOT_KEYS.index(PHONE_SLOT)
+        image = self.grab_centered(sct, HOTBAR_BOX)
+        count = len(hotbar_slots(image))
+        if count <= phone or not is_phone(image, phone, count):
+            print(f"Não achei o Snail Phone no espaço {PHONE_SLOT} da hotbar.")
+            return None
+        if not self.hold_slot(sct, phone):
+            print("Não consegui pegar o Snail Phone.")
+            return None
+        window = None
+        for _ in range(3):
+            window = self.shop_window(sct)
+            if window is None:
+                self.click_pixel(self.cast_point or self.mouse_controller.position)
+                window = self.wait_shop(sct, ("shop", "alerts", "question"), 3.0)
+            if window == "question":  # A second click reached an item.
+                self.click_shop(sct, merchant.DECLINE)
+                window = self.wait_shop(sct, ("shop", "alerts"), 3.0)
+            if window is not None:
+                break
+        return window
+
+    def save_shop(self, sct: mss.mss, name: str) -> None:
+        """Keep a picture of the shop window, to check the visit later.
+
+        The files of one visit start with the same date and time. A problem
+        with the disk never stops the purchase.
+        """
+        folder = ROOT / SHOP_FOLDER
+        self.shop_photos += 1
+        file = folder / f"{self.shop_stamp}_{self.shop_photos:02}_{name}.jpg"
+        try:
+            folder.mkdir(exist_ok=True)
+            image = self.grab_centered(sct, merchant.SHOP_BOX)
+            quality = [cv2.IMWRITE_JPEG_QUALITY, 90]
+            cv2.imencode(".jpg", image, quality)[1].tofile(str(file))
+        except OSError as error:
+            print(f"Não consegui salvar a foto da loja: {error}.")
+
+    def note_visit(self, result: str) -> None:
+        """Write the result of the visit in a text file; drop old pictures."""
+        folder = ROOT / SHOP_FOLDER
+        try:
+            folder.mkdir(exist_ok=True)
+            with (folder / "visitas.txt").open("a", encoding="utf-8") as notes:
+                notes.write(f"{time.strftime('%d/%m/%Y %H:%M:%S')}  {result}\n")
+            photos = sorted(folder.glob("????????_??????_??_*.jpg"))
+            visits = sorted({photo.name[:15] for photo in photos})
+            for photo in photos:
+                if photo.name[:15] in visits[:-SHOP_VISITS_KEPT]:
+                    photo.unlink()
+        except OSError as error:
+            print(f"Não consegui anotar a visita: {error}.")
+
+    def buy_item(self, sct: mss.mss, card: merchant.Card) -> bool:
+        """Buy one unit; False when the game does not sell it (anymore)."""
+        left, top = merchant.LIST_BOX[:2]
+        before = self.grab_centered(sct, merchant.MONEY_BOX)
+        for _ in range(2):  # The game sometimes misses a click.
+            self.click_shop(sct, (left + card.x, top + card.y))
+            window = self.wait_shop(sct, ("question",), 2.0)
+            if window != "shop":
+                break
+        if window != "question":
+            print(f"{card.name}: sem estoque.")
+            return False
+        self.wait(0.3)
+        self.save_shop(sct, "confirmacao")
+        text = self.reader.read(self.grab_centered(sct, merchant.QUESTION_BOX))
+        right = merchant.question_is_about(card.name, text)
+        if not right or bool(self.config["merchant_test"]):
+            self.click_shop(sct, merchant.DECLINE)
+            self.wait_shop(sct, ("shop",), 3.0)
+            print(f"{card.name}: encontrado. Modo teste, não comprei." if right
+                  else f"{card.name}: a confirmação era de outro item. Recusei.")
+            return False
+        self.click_shop(sct, merchant.ACCEPT)
+        self.wait_shop(sct, ("shop",), 4.0)
+        # Only the money going down proves that the purchase was accepted.
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            if merchant.money_changed(before, self.grab_centered(sct, merchant.MONEY_BOX)):
+                self.items_bought += 1
+                self.bought_names[card.name] = self.bought_names.get(card.name, 0) + 1
+                price = merchant.question_price(text)
+                cost = f" por {price:,} Peli".replace(",", ".") if price else ""
+                print(f"Comprei {card.name}{cost}.")
+                self.save_shop(sct, "comprado")
+                return True
+            self.wait(0.1)
+        self.save_shop(sct, "nao_comprou")
+        print(f"{card.name}: a compra não foi aceita (dinheiro ou estoque).")
+        return False
+
+    def scroll_shop(self, sct: mss.mss, step: int) -> bool:
+        """Scroll the items; False when the list was already at the end.
+
+        At the end the wheel could move the camera instead of the list, so
+        it always goes one step at a time.
+        """
+        before = self.grab_centered(sct, merchant.LIST_BOX)
+        self.turn_wheel(sct, merchant.LIST_MIDDLE, step)
+        after = self.grab_centered(sct, merchant.LIST_BOX)
+        return merchant.list_moved(before, after, merchant.find_cards(before))
+
+    def buy_wanted(self, sct: mss.mss) -> None:
+        """Go down the list buying the chosen items up to their limits."""
+        limits = {
+            name: min(int(limit) or MERCHANT_MAX_BUYS, MERCHANT_MAX_BUYS)
+            for name, limit in self.config["merchant_items"].items()
+        }
+        closed: set[str] = set()  # Out of stock or refused by the game.
+        # The unwanted names also compete, so a similar one is not confused.
+        names = list(dict.fromkeys([*limits, *merchant.ITEMS]))
+        seen: set[str] = set()
+        self.shop_seen = seen
+        new_page = True
+        for _ in range(80):
+            self.wait(0.3)
+            if self.wait_shop(sct, ("shop",), 3.0) != "shop":
+                raise RuntimeError("a loja fechou no meio da compra")
+            if new_page:
+                self.save_shop(sct, "loja")
+                new_page = False
+            picture = self.grab_centered(sct, merchant.LIST_BOX)
+            cards = merchant.read_cards(picture, names, self.reader)
+            seen.update(card.name for card in cards)
+            wanted = [
+                card for card in cards
+                if card.name in limits and card.name not in closed
+                and self.merchant_counts.get(card.name, 0) < limits[card.name]
+            ]
+            if wanted:
+                name = wanted[0].name
+                if self.buy_item(sct, wanted[0]):
+                    self.merchant_counts[name] = self.merchant_counts.get(name, 0) + 1
+                else:
+                    closed.add(name)
+                continue
+            # Nothing else here: scroll, and stop when the list does not move.
+            if not self.scroll_shop(sct, -1):
+                break
+            new_page = True
+        if not seen & set(limits):
+            print("Nenhum dos itens escolhidos está na loja desta vez.")
+
+    def visit_merchant(self, sct: mss.mss) -> None:
+        """Open the shop with the Snail Phone, buy and go back to the rod."""
+        if not self.reader.ready():
+            self.merchant_done = True
+            print("O leitor de texto do Windows não está disponível. "
+                  "Sigo pescando sem a compra do mercante.")
+            return
+        self.release_mouse()
+        self.merchant_tries += 1
+        self.merchant_next = time.monotonic() + MERCHANT_RETRY_SECONDS
+        print("Visitando o mercante...")
+        self.shop_stamp, self.shop_photos = time.strftime("%Y%m%d_%H%M%S"), 0
+        self.shop_seen = set()
+        bought = self.items_bought
+        result = "A visita foi interrompida."
+        try:
+            window = self.open_shop(sct)
+            if window == "shop":
+                self.shops_visited += 1
+                self.wait(0.6)
+                for _ in range(20):  # The list may be where it was left.
+                    if not self.scroll_shop(sct, 1):
+                        break
+                header = self.reader.read(self.grab_centered(sct, merchant.HEADER_BOX))
+                if merchant.in_english(header):
+                    self.buy_wanted(sct)
+                    items = ", ".join(sorted(self.shop_seen)) or "nenhum conhecido"
+                    print(f"Itens que reconheci na loja: {items}.")
+                    result = (f"Loja aberta. Itens: {items}. "
+                              f"Comprados: {self.items_bought - bought}.")
+                else:
+                    self.save_shop(sct, "loja")
+                    result = "Loja aberta, mas não reconheci o idioma."
+                    print("Não reconheci a loja. Deixe o jogo em inglês.")
+                self.merchant_done = True
+            elif window == "alerts":
+                result = "O mercante ainda não estava no servidor."
+                print("O mercante ainda não está no servidor.")
+            else:
+                result = "A loja não abriu."
+                print("A loja do mercante não abriu.")
+                if bool(self.config["save_diagnostics"]):
+                    self.save_screen(sct, "mercante")
+        except (RuntimeError, OSError) as error:
+            print(f"Visita ao mercante interrompida: {error}.")
+        finally:
+            self.note_visit(result)
+        if not self.close_shop(sct):
+            print("Não consegui fechar a loja do mercante.")
+        self.hold_rod(sct)
+        if not self.merchant_done and self.merchant_tries >= MERCHANT_TRIES:
+            print("Desisto do mercante desta vez. Tento de novo na próxima visita.")
+
+    def hold_rod(self, sct: mss.mss) -> None:
+        if self.hold_slot(sct, SLOT_KEYS.index(ROD_SLOT)):
+            self.wait(0.4)
+        else:
+            print("Não consegui confirmar a vara na mão. Confira o espaço 1.")
 
     def recast(self, sct: mss.mss, starting: bool = False) -> None:
+        if starting and bool(self.config["merchant_enabled"]):
+            # F6 may have stopped the last visit with the shop still open.
+            try:
+                self.close_shop(sct)
+                self.hold_rod(sct)
+            except BuyAborted:
+                return  # Paused again.
         if self.fruit_pause > 0:
             self.fruit_pause -= 1
         elif bool(self.config["fruit_enabled"]):
@@ -1805,6 +2361,19 @@ class FishingMacro:
                 self.store_fruit(sct, starting)
             except BuyAborted:
                 print("Armazenamento interrompido. Confira se a vara está na mão.")
+            if not self.enabled.is_set():
+                return
+        if bool(self.config["merchant_enabled"]) and self.merchant_due():
+            bought = self.items_bought
+            try:
+                with talking_about("mercante"):
+                    self.visit_merchant(sct)
+                if self.items_bought > bought and bool(self.config["fruit_enabled"]):
+                    # A bought fruit also goes to the hotbar, but is not a drop.
+                    self.store_fruit(sct, starting=True)
+            except BuyAborted:
+                with talking_about("mercante"):
+                    print("Visita ao mercante interrompida.")
             if not self.enabled.is_set():
                 return
         if bool(self.config["sell_enabled"]) and not self.sell_blocked:

@@ -33,11 +33,15 @@ class RelogioFalso:
 
     def __init__(self) -> None:
         self.agora = 100.0
+        self.data = 1_800_000.0  # Hora do computador quando agora = 0.
 
     def monotonic(self) -> float:
         # Cada consulta gasta um pouquinho, para nenhum laco ficar preso.
         self.agora += 0.0001
         return self.agora
+
+    def time(self) -> float:
+        return self.data + self.agora
 
     def sleep(self, segundos: float) -> None:
         self.agora += segundos
@@ -52,6 +56,7 @@ class MouseFalso:
 
     def __init__(self, ao_clicar=None, ao_soltar=None) -> None:
         self.ao_soltar = ao_soltar
+        self.ao_rolar = None
         self.position = (0, 0)
         self.visto_pelo_jogo: tuple[int, int] | None = None
         self.ao_clicar = ao_clicar
@@ -59,6 +64,10 @@ class MouseFalso:
     def press(self, _botao) -> None:
         if self.ao_clicar is not None:
             self.ao_clicar(self.visto_pelo_jogo or self.position)
+
+    def scroll(self, _dx, dy) -> None:
+        if self.ao_rolar is not None:
+            self.ao_rolar(dy)
 
     def mexer(self) -> None:
         self.visto_pelo_jogo = self.position

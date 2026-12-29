@@ -86,7 +86,8 @@ def main() -> None:
     names = (*engine.BAIT_POINTS, engine.FRUIT_POINT, *engine.SELL_POINTS)
     config.update(
         setup_done=True, area_calibrated=True, bait_enabled=True, fruit_enabled=True,
-        best_bait_enabled=True, fruits_total=15,
+        best_bait_enabled=True, fruits_total=15, merchant_enabled=True,
+        merchant_items={"Mythical Fruit Chest": 0, "SP Reset Essence": 2},
         sell_enabled=True, bait_points={name: [0.5, 0.5] for name in names},
     )
     with tempfile.TemporaryDirectory() as folder:
@@ -102,7 +103,7 @@ def main() -> None:
         root.lower()
         wait(root, 0.5)
         for name in gpo_app.PAGES:
-            if name != "inicio":
+            if name not in ("inicio", "loja"):
                 app.show(name)
                 photo(root, name)
 
@@ -115,6 +116,17 @@ def main() -> None:
                      "Venda encerrada (4 tipos de peixe). Voltando a pescar."):
             app.add_message(text)
         photo(root, "inicio")
+        app.macro.shops_visited, app.macro.items_bought = 3, 3
+        app.macro.bought_names = {"Mythical Fruit Chest": 1, "SP Reset Essence": 2}
+        for text in ("Visitando o mercante...", "Comprei SP Reset Essence por 2.532 Peli.",
+                     "Itens que reconheci na loja: Dark Root, SP Reset Essence."):
+            app.add_message(text, "mercante")
+        app.show("loja")
+        wait(root, 0.3)
+        # A fixed hour, so the clocks show the merchant on the server.
+        real, gpo_app.time.time = time.time, lambda: 1_800_000_000 + 135
+        photo(root, "loja")
+        gpo_app.time.time = real
         app.macro.enabled.clear()
 
         app.open_guide()

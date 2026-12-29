@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -16,11 +17,13 @@ from PIL import Image
 from pynput import keyboard
 
 import gpo_fishing_macro as engine
+import gpo_merchant as merchant
+import gpo_sale as sale
 
-VERSION = "1.9.3"
+VERSION = "2.0"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
-WINDOW_SIZE, GUIDE_SIZE = "760x560", "430x530"
+WINDOW_SIZE, GUIDE_SIZE = "760x670", "430x530"
 
 # Cores do tema.
 BACK, SIDE, CARD, LINE = "#0d1b2a", "#0a1521", "#14273a", "#27425a"
@@ -30,12 +33,20 @@ GREEN, AMBER = "#7be0a4", "#ffc96b"
 
 PAGES = {
     "inicio": "Início",
-    "pesca": "Pesca",
+    "pesca": "Minigame",
     "iscas": "Iscas",
     "frutas": "Frutas",
     "vender": "Vender",
     "ajustes": "Ajustes",
+    "loja": "Painel",
+    "mercante": "Opções",
 }
+# The two sides of the window, chosen in the bar at the top.
+SECTIONS = {
+    "pesca": ("Pesca", ("inicio", "pesca", "iscas", "frutas", "vender", "ajustes")),
+    "mercante": ("Mercante", ("loja", "mercante")),
+}
+PAGE_ICONS = {"loja": "mercante", "mercante": "ajustes"}  # The others use their name.
 POINT_LABELS = {
     "sim": "Botão Sim",
     "quantidade": "Campo da quantidade (centro)",
@@ -73,6 +84,32 @@ POINT_HELP = {
 }
 
 
+RARITY_LABELS = {
+    "comum": ("Comum", "#ffffff"),
+    "rara": ("Rara", "#4fe3ff"),
+    "roxa": ("Roxa", "#a79bff"),
+    "lendaria": ("Lendária", "#ffc96b"),
+}
+OTHER_MACRO = "ZenithMacro.exe"
+
+
+def is_running(program: str) -> bool:
+    """Look for a program in the Windows task list."""
+    try:
+        found = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {program}", "/FO", "CSV", "/NH"],
+            capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return program.lower().encode() in found.stdout.lower()
+
+
+def clock(seconds: int) -> str:
+    """Seconds as minutes:seconds, like 12:05."""
+    return f"{seconds // 60:02}:{seconds % 60:02}"
+
+
 class QueueWriter:
     def __init__(self, events: queue.Queue) -> None:
         self.events = events
@@ -80,7 +117,7 @@ class QueueWriter:
     def write(self, text: str) -> None:
         # Frame-by-frame status lines start with "[" and stay out of the window.
         if text.strip() and not text.startswith(("[READY", "[WAIT", "[REEL", "[START")):
-            self.events.put(("log", text.strip()))
+            self.events.put((engine.current_section(), text.strip()))
 
     def flush(self) -> None:
         pass
@@ -105,7 +142,7 @@ class Guide:
             "vender", "Vender peixes",
             "Fique perto do Comprador de Peixes: o aviso\n"
             "da tecla T precisa aparecer no jogo.\n"
-            "Vende TODOS os peixes, inclusive os raros.",
+            "Vende comuns e raros e guarda o resto (tela Vender).",
         ),
     )
 
@@ -315,7 +352,11 @@ class App:
         self.running_since: float | None = None
         self.running_total = 0.0
         self.page = "inicio"
-        self.last_message = ""
+        self.section = "pesca"
+        self.last_page = {name: pages[0] for name, (_text, pages) in SECTIONS.items()}
+        self.last_message = dict.fromkeys(SECTIONS, "")
+        self.logs: dict[str, ctk.CTkTextbox] = {}
+        self.shop_here = merchant.shop_times(time.time())[1] is not None
         self.guide: Guide | None = None
         self.point_status: dict[str, ctk.CTkLabel] = {}
         self.point_buttons: dict[str, ctk.CTkButton] = {}
@@ -332,6 +373,8 @@ class App:
         self.title = ctk.CTkFont("Segoe UI Semibold", 20)
 
         self.counters: dict[str, ctk.CTkLabel] = {}
+        self.ready: dict[str, ctk.CTkButton] = {}
+        self.build_bar()
         self.build_sidebar()
         self.message = ctk.CTkLabel(
             root, text="", font=self.small, text_color=MUTED, anchor="w",
@@ -347,9 +390,13 @@ class App:
         self.build_bait()
         self.build_fruit()
         self.build_sell()
+        self.build_merchant()
+        self.build_shop()
         self.build_settings()
         self.build_home()
         for variable in (self.enabled, self.store_fruits, self.sell):
+            variable.trace_add("write", lambda *_: self.refresh_ready())
+        for variable in (self.merchant_on, self.merchant_test, self.merchant_others, *self.merchant_chosen.values()):
             variable.trace_add("write", lambda *_: self.refresh_ready())
         self.refresh_points()
         self.show("inicio")
@@ -455,23 +502,77 @@ class App:
 
     # ---- Telas ----
 
+    def build_bar(self) -> None:
+        """The bar at the top: which side to show, and the start button."""
+        bar = ctk.CTkFrame(self.root, fg_color=SIDE, corner_radius=0, height=60)
+        bar.pack(side="top", fill="x")
+        bar.pack_propagate(False)
+        ctk.CTkLabel(
+            bar, text="  GPO Fishing", image=self.icon("icone", 30), compound="left",
+            font=self.strong, text_color=TEXT, width=146, anchor="w",
+        ).pack(side="left", padx=(14, 20))
+        self.tabs: dict[str, ctk.CTkButton] = {}
+        for name, (text, _pages) in SECTIONS.items():
+            self.tabs[name] = ctk.CTkButton(
+                bar, text=f"  {text}", image=self.icon(name, 20), width=140, height=40,
+                corner_radius=8, font=self.strong, fg_color="transparent",
+                hover_color=SELECTED, text_color=MUTED,
+                command=lambda n=name: self.show(self.last_page[n]),
+            )
+            self.tabs[name].pack(side="left", padx=(0, 8))
+        self.start = self.button(bar, "Iniciar (F6)", self.press_start, main=True, width=130)
+        self.start.pack(side="right", padx=20)
+        ctk.CTkFrame(self.root, fg_color=LINE, corner_radius=0, height=1).pack(
+            side="top", fill="x")
+
+    def console(self, page: ctk.CTkFrame, section: str, title: str) -> None:
+        """The messages of one side; it takes the rest of the page."""
+        card = self.card(page, title)
+        card.master.pack_configure(fill="both", expand=True, pady=(0, 0))
+        self.logs[section] = ctk.CTkTextbox(
+            card, height=80, font=self.small, fg_color=CARD, text_color=MUTED,
+            wrap="word", state="disabled",
+        )
+        self.logs[section].pack(fill="both", expand=True, padx=10)
+
+    def boxes(self, page: ctk.CTkFrame, names: tuple[tuple[str, str], ...]) -> None:
+        """Counters side by side."""
+        line = ctk.CTkFrame(page, fg_color="transparent")
+        line.pack(fill="x", pady=(0, 10))
+        for column, (name, text) in enumerate(names):
+            line.grid_columnconfigure(column, weight=1, uniform="counter")
+            box = ctk.CTkFrame(line, fg_color=CARD, corner_radius=12)
+            box.grid(row=0, column=column, sticky="we",
+                     padx=(5 if column else 0, 5 if column < len(names) - 1 else 0))
+            ctk.CTkLabel(box, text=text, font=self.small, text_color=MUTED, height=18).pack(
+                anchor="w", padx=16, pady=(10, 0)
+            )
+            self.counters[name] = ctk.CTkLabel(box, text="0", font=self.title, text_color=TEXT)
+            self.counters[name].pack(anchor="w", padx=16, pady=(0, 8))
+
+    def ready_row(self, card: ctk.CTkFrame, name: str, text: str) -> None:
+        """A feature and its situation; a click opens the page of the feature."""
+        self.ready[name] = ctk.CTkButton(
+            self.row(card, text), text="", font=self.small, height=26, width=150,
+            anchor="e", fg_color="transparent", hover_color=SELECTED,
+            command=lambda: self.show(name),
+        )
+        self.ready[name].pack(side="right")
+
     def build_sidebar(self) -> None:
         side = ctk.CTkFrame(self.root, fg_color=SIDE, corner_radius=0, width=160)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        ctk.CTkLabel(
-            side, text="  GPO Fishing", image=self.icon("icone", 30), compound="left",
-            font=self.strong, text_color=TEXT,
-        ).pack(anchor="w", padx=14, pady=(18, 16))
+        ctk.CTkFrame(side, fg_color="transparent", height=14).pack()
         self.menu: dict[str, ctk.CTkButton] = {}
         for name, text in PAGES.items():
             self.menu[name] = ctk.CTkButton(
-                side, text=f"  {text}", image=self.icon(name), anchor="w", height=36,
+                side, text=f"  {text}", image=self.icon(PAGE_ICONS.get(name, name)),
+                anchor="w", height=36,
                 corner_radius=8, font=self.font, fg_color="transparent",
                 hover_color=SELECTED, text_color=MUTED,
                 command=lambda n=name: self.show(n),
             )
-            self.menu[name].pack(fill="x", padx=10, pady=2)
         ctk.CTkLabel(
             side, text=f"Versão {VERSION}", font=self.small, text_color=MUTED
         ).pack(side="bottom", pady=12)
@@ -487,42 +588,13 @@ class App:
             words, text="", font=self.small, text_color=MUTED, height=18
         )
         self.status_hint.pack(anchor="w")
-        self.start = self.button(top, "Iniciar (F6)", self.press_start, main=True, width=140)
-        self.start.pack(side="right", padx=16)
-
-        counters = ctk.CTkFrame(page, fg_color="transparent")
-        counters.pack(fill="x", pady=(0, 10))
-        for column, (name, text) in enumerate(
-            (("minigames", "Minigames"), ("fruits", "Frutas dropadas"), ("time", "Tempo ligado"))
-        ):
-            counters.grid_columnconfigure(column, weight=1, uniform="counter")
-            box = ctk.CTkFrame(counters, fg_color=CARD, corner_radius=12)
-            box.grid(row=0, column=column, sticky="we", padx=(0 if column == 0 else 5, 0 if column == 2 else 5))
-            ctk.CTkLabel(box, text=text, font=self.small, text_color=MUTED, height=18).pack(
-                anchor="w", padx=16, pady=(10, 0)
-            )
-            self.counters[name] = ctk.CTkLabel(box, text="0", font=self.title, text_color=TEXT)
-            self.counters[name].pack(anchor="w", padx=16, pady=(0, 8))
-
+        self.boxes(page, (("minigames", "Minigames"), ("fruits", "Frutas dropadas"),
+                          ("time", "Tempo ligado")))
         ready = self.card(page)
-        self.ready: dict[str, ctk.CTkButton] = {}
-        for name, text in (
-            ("iscas", "Comprar iscas"), ("frutas", "Guardar frutas"), ("vender", "Vender peixes")
-        ):
-            self.ready[name] = ctk.CTkButton(
-                self.row(ready, text), text="", font=self.small, height=26, width=150,
-                anchor="e", fg_color="transparent", hover_color=SELECTED,
-                command=lambda n=name: self.show(n),
-            )
-            self.ready[name].pack(side="right")
-
-        history = self.card(page, "Histórico")
-        history.master.pack_configure(fill="both", expand=True, pady=(0, 0))
-        self.log = ctk.CTkTextbox(
-            history, height=80, font=self.small, fg_color=CARD, text_color=MUTED,
-            wrap="word", state="disabled",
-        )
-        self.log.pack(fill="both", expand=True, padx=10)
+        self.ready_row(ready, "iscas", "Comprar iscas")
+        self.ready_row(ready, "frutas", "Guardar frutas")
+        self.ready_row(ready, "vender", "Vender peixes")
+        self.console(page, "pesca", "Console da pesca")
 
     def build_fishing(self) -> None:
         page = self.pages["pesca"]
@@ -599,15 +671,91 @@ class App:
         self.sell = self.check(
             card, "Vender peixes automaticamente", "sell_enabled",
             "Fique perto do Comprador, com o aviso da tecla T aparecendo.\n"
-            "Vende todos, inclusive os raros. Para com 1 milhão de dinheiro.",
+            "Para com 1 milhão de dinheiro.",
         )
         self.sell_start = self.check(card, "Vender também ao iniciar", "sell_on_start")
         self.sell_every = self.number(card, "Vender a cada (lançamentos)", "sell_every_casts")
+        card = self.card(page, "Quais peixes vender (os desmarcados ficam guardados)")
+        line = ctk.CTkFrame(card, fg_color="transparent")
+        line.pack(fill="x", padx=16, pady=4)
+        self.rarities: dict[str, tk.BooleanVar] = {}
+        for column, name in enumerate(sale.RARITIES):
+            label, color = RARITY_LABELS[name]
+            line.grid_columnconfigure(column, weight=1, uniform="rarity")
+            self.rarities[name] = tk.BooleanVar(value=name in self.config["sell_rarities"])
+            ctk.CTkCheckBox(
+                line, text=label, variable=self.rarities[name], font=self.font,
+                text_color=color, fg_color=CYAN, hover_color=CYAN_DARK,
+                checkmark_color=ON_CYAN, border_color="#3a5b75", border_width=2,
+                checkbox_width=20, checkbox_height=20,
+            ).grid(row=0, column=column, sticky="w")
         self.points(
             page, engine.SELL_POINTS,
             "Fique perto do Comprador de Peixes (tecla T). Abra cada tela no jogo,\n"
             "clique em Marcar, passe o mouse sobre o lugar e aperte F9.",
         )
+
+    def build_merchant(self) -> None:
+        page = self.pages["mercante"]
+        card = self.card(page)
+        self.merchant_on = self.check(
+            card, "Comprar no mercante automaticamente", "merchant_enabled",
+            "A cada meia hora, entre dois lançamentos, abre a loja e volta a pescar.\n"
+            "Hotbar: vara no 1, Snail Phone no 2 e o 3 vazio. Jogo em inglês.",
+        )
+        self.merchant_test = self.check(
+            card, "Modo teste", "merchant_test",
+            "Faz tudo, mas recusa a compra no final. Não gasta dinheiro.",
+        )
+        card = self.card(page, "Itens e quantidade por visita (0 = todo o estoque)")
+        grid = ctk.CTkFrame(card, fg_color="transparent")
+        grid.pack(fill="x", padx=16, pady=(4, 6))
+        saved = self.config["merchant_items"]
+        self.merchant_chosen: dict[str, tk.BooleanVar] = {}
+        self.merchant_limits: dict[str, tk.StringVar] = {}
+        for index, name in enumerate(merchant.ITEMS):
+            column = index % 2
+            grid.grid_columnconfigure(column, weight=1, uniform="item")
+            cell = ctk.CTkFrame(grid, fg_color="transparent")
+            cell.grid(row=index // 2, column=column, sticky="we", pady=3,
+                      padx=(0, 12) if column == 0 else (12, 0))
+            self.merchant_chosen[name] = tk.BooleanVar(value=name in saved)
+            ctk.CTkCheckBox(
+                cell, text=name, variable=self.merchant_chosen[name], font=self.font,
+                text_color=TEXT, fg_color=CYAN, hover_color=CYAN_DARK,
+                checkmark_color=ON_CYAN, border_color="#3a5b75", border_width=2,
+                checkbox_width=20, checkbox_height=20,
+            ).pack(side="left")
+            self.merchant_limits[name] = tk.StringVar(value=str(saved.get(name, 1)))
+            ctk.CTkEntry(
+                cell, textvariable=self.merchant_limits[name], width=44, height=26,
+                justify="center", font=self.font, fg_color=BACK, border_color="#3a5b75",
+                border_width=1, text_color=TEXT,
+            ).pack(side="right")
+        self.merchant_others = tk.StringVar(
+            value=", ".join(name for name in saved if name not in merchant.ITEMS)
+        )
+        ctk.CTkEntry(
+            self.row(card, "Outros itens", "Nome em inglês, separado por vírgula. 1 de cada."),
+            textvariable=self.merchant_others, width=250, height=28, font=self.font,
+            fg_color=BACK, border_color="#3a5b75", border_width=1, text_color=TEXT,
+        ).pack(side="right")
+
+    def build_shop(self) -> None:
+        page = self.pages["loja"]
+        self.boxes(page, (("next_shop", "Próxima loja em"), ("shop_left", "Loja atual some em")))
+        self.boxes(page, (("shops", "Lojas visitadas"), ("bought", "Itens comprados")))
+        card = self.card(page)
+        self.ready_row(card, "mercante", "Compra automática")
+        self.counters["names"] = ctk.CTkLabel(
+            self.row(card, "Comprados"), text="", font=self.small, text_color=TEXT,
+            justify="right", anchor="e", wraplength=400,
+        )
+        self.counters["names"].pack(side="right")
+        self.button(
+            self.row(card, "Fotos das lojas"), "Abrir pasta", self.open_shop_folder,
+        ).pack(side="right")
+        self.console(page, "mercante", "Console do mercante")
 
     def build_settings(self) -> None:
         page = self.pages["ajustes"]
@@ -640,15 +788,51 @@ class App:
             page.pack_forget()
         self.pages[name].pack(fill="both", expand=True)
         self.page = name
+        self.section = next(key for key, (_text, pages) in SECTIONS.items() if name in pages)
+        self.last_page[self.section] = name
         self.refresh_message()
-        for key, button in self.menu.items():
-            chosen = key == name
+        for key, tab in self.tabs.items():
+            chosen = key == self.section
+            tab.configure(
+                fg_color=SELECTED if chosen else "transparent",
+                text_color=CYAN if chosen else MUTED,
+            )
+        for button in self.menu.values():
+            button.pack_forget()
+        for key in SECTIONS[self.section][1]:
+            button, chosen = self.menu[key], key == name
+            button.pack(fill="x", padx=10, pady=2)
             button.configure(
                 fg_color=SELECTED if chosen else "transparent",
                 text_color=CYAN if chosen else MUTED,
             )
 
     # ---- Ações ----
+
+    def wanted_items(self) -> dict[str, int]:
+        """The items chosen for the merchant and the limit of each one."""
+        items = {
+            name: int(self.merchant_limits[name].get())
+            for name, chosen in self.merchant_chosen.items() if chosen.get()
+        }
+        for name in self.merchant_others.get().split(","):
+            if merchant.words(name):
+                items.setdefault(name.strip(), 1)
+        if any(limit < 0 for limit in items.values()):
+            raise ValueError
+        return items
+
+    def merchant_problem(self) -> str | None:
+        """What keeps the merchant from working together with the fishing."""
+        try:
+            if not self.wanted_items():
+                return "Escolha pelo menos um item em Mercante, Opções."
+        except ValueError:
+            return "Confira as quantidades em Mercante, Opções: use números inteiros."
+        if not self.macro.reader.ready():
+            return ("O leitor de texto do Windows não está disponível neste computador. "
+                    "Desligue a compra no mercante para pescar.")
+        return None
 
     def apply(self) -> bool:
         """Copy the window fields into the settings and save them."""
@@ -658,6 +842,7 @@ class App:
             lead = float(self.lead.get().replace(",", "."))
             if min(amount, every, sell_every) < 1 or not 0 <= lead <= 0.3:
                 raise ValueError
+            items = self.wanted_items()
         except ValueError:
             print("Confira os números: quantidade e intervalos inteiros, antecipação de 0 a 0,3.")
             return False
@@ -674,6 +859,10 @@ class App:
             sell_enabled=self.sell.get(),
             sell_on_start=self.sell_start.get(),
             sell_every_casts=sell_every,
+            sell_rarities=[name for name, on in self.rarities.items() if on.get()],
+            merchant_enabled=self.merchant_on.get(),
+            merchant_test=self.merchant_test.get(),
+            merchant_items=items,
         )
         engine.save_config(self.config)
         return True
@@ -724,6 +913,15 @@ class App:
             else:
                 text, color = "Pronto", GREEN
             self.ready[name].configure(text=text, text_color=color)
+        if not self.merchant_on.get():
+            text, color = "Desligado", MUTED
+        elif self.merchant_problem():
+            text, color = "Falta configurar", AMBER
+        elif self.merchant_test.get():
+            text, color = "Modo teste", AMBER
+        else:
+            text, color = "Pronto", GREEN
+        self.ready["mercante"].configure(text=text, text_color=color)
 
     def refresh_points(self) -> None:
         for name, label in self.point_status.items():
@@ -761,6 +959,20 @@ class App:
                 labels = ", ".join(POINT_LABELS[point] for point in missing)
                 print(f"Antes de iniciar, marque na tela {PAGES[name]}: {labels}.")
                 self.show(name)
+                return False
+        if self.sell.get() and not any(on.get() for on in self.rarities.values()):
+            print("Escolha na tela Vender pelo menos uma raridade, ou desligue a venda.")
+            self.show("vender")
+            return False
+        if self.merchant_on.get():
+            problem = self.merchant_problem()
+            if problem is None and is_running(OTHER_MACRO):
+                problem = ("Feche o ZenithMacro: ele usa o mesmo mouse e a mesma tecla F6. "
+                           "Ou desligue a compra no mercante aqui.")
+            if problem is not None:
+                with engine.talking_about("mercante"):
+                    print(problem)
+                self.show("mercante")
                 return False
         return self.apply()
 
@@ -821,20 +1033,46 @@ class App:
     def open_folder(self) -> None:
         os.startfile(engine.ROOT)
 
+    def open_shop_folder(self) -> None:
+        folder = engine.ROOT / engine.SHOP_FOLDER
+        folder.mkdir(exist_ok=True)
+        os.startfile(folder)
+
     # ---- Atualização da tela ----
 
     def refresh_message(self) -> None:
-        """The footer repeats the last message, except next to the history."""
-        self.message.configure(text="" if self.page == "inicio" else self.last_message)
+        """The footer repeats the last message, except next to the console."""
+        beside = self.page in ("inicio", "loja")
+        self.message.configure(text="" if beside else self.last_message[self.section])
 
-    def add_message(self, text: str) -> None:
-        self.last_message = text
+    def add_message(self, text: str, section: str = "pesca") -> None:
+        self.last_message[section] = text
         self.refresh_message()
-        self.log.configure(state="normal")
-        self.log.insert("end", f"{time.strftime('%H:%M')}  {text}\n")
-        self.log.delete("1.0", "end-200l")
-        self.log.see("end")
-        self.log.configure(state="disabled")
+        log = self.logs[section]
+        log.configure(state="normal")
+        log.insert("end", f"{time.strftime('%H:%M')}  {text}\n")
+        log.delete("1.0", "end-200l")
+        log.see("end")
+        log.configure(state="disabled")
+
+    def refresh_shop(self) -> None:
+        """The clocks of the merchant and what was bought."""
+        next_shop, left = merchant.shop_times(time.time())
+        self.set_text(self.counters["next_shop"], clock(next_shop))
+        self.set_text(self.counters["shop_left"], "Sem loja agora" if left is None else clock(left))
+        color = MUTED if left is None else AMBER if left <= 60 else GREEN
+        if self.counters["shop_left"].cget("text_color") != color:
+            self.counters["shop_left"].configure(text_color=color)
+        here = left is not None
+        if here != self.shop_here:
+            self.shop_here = here
+            self.add_message("Hora do mercante: ele fica 10 minutos." if here
+                             else "O mercante foi embora.", "mercante")
+        self.set_text(self.counters["shops"], str(self.macro.shops_visited))
+        self.set_text(self.counters["bought"], str(self.macro.items_bought))
+        names = ", ".join(f"{count}x {name}"
+                          for name, count in self.macro.bought_names.copy().items())
+        self.set_text(self.counters["names"], names or "Nada ainda")
 
     def refresh_status(self) -> None:
         running = self.macro.enabled.is_set()
@@ -851,6 +1089,7 @@ class App:
             self.set_text(self.counters[name], str(self.macro.fruits_dropped))
         self.set_text(self.counters["stored"], str(self.macro.fruits_stored))
         self.set_text(self.counters["bagged"], str(self.macro.fruits_bagged))
+        self.refresh_shop()
         total = self.config["fruits_total"]
         self.set_text(self.counters["total"], str(total))
         if total != self.fruits_saved:
@@ -883,8 +1122,8 @@ class App:
     def poll(self) -> None:
         while not self.events.empty():
             kind, text = self.events.get()
-            if kind == "log":
-                self.add_message(text)
+            if kind in SECTIONS:
+                self.add_message(text, kind)
             elif kind == "toggle":
                 self.toggle()
             elif kind == "calibrate":

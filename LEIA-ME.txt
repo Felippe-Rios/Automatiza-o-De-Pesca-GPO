@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 1.9.3
+MACRO DE PESCA GPO 2.0
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -21,12 +21,17 @@ AVISO: macros podem ir contra as regras do Roblox ou do jogo e causar
 punicao na conta. O uso e por sua conta.
 
 AS TELAS
-Inicio  = ligar, contadores, o que falta marcar e historico
-Pesca   = area do minigame e controle da barra
+A barra de cima troca entre Pesca e Mercante e tem o botao Iniciar.
+No lado Pesca:
+Inicio  = contadores, o que falta marcar e console da pesca
+Minigame = area do minigame e controle da barra
 Iscas   = melhor isca e compra automatica
 Frutas  = guardar frutas
 Vender  = venda automatica de peixes
 Ajustes = guia da primeira vez, imagens de diagnostico e atalhos
+No lado Mercante:
+Painel  = temporizador, lojas visitadas, itens comprados e console do mercante
+Opcoes  = ligar a compra, modo teste e itens
 
 PRIMEIRA VEZ (Roblox no monitor principal)
 Um guia abre sozinho numa janela pequena, por cima do jogo:
@@ -61,10 +66,11 @@ Sim, campo da quantidade, Comprar e Cancelar.
 Primeiro teste: ligue "Comprar tambem ao iniciar", use quantidade 1 e observe.
 
 GUARDAR FRUTAS
-Deixe so a vara na hotbar, no espaco 1. Segure uma fruta para o botao
-Armazenar Frutas aparecer e marque esse ponto. Antes de cada lancamento o
-macro aperta 2; se o botao verde aparecer, guarda a fruta e volta para a
-vara (1). Se o "?" da fruta estiver em outro espaco, ele tambem procura la.
+Deixe so a vara na hotbar, no espaco 1 (e o Snail Phone no 2, se usar o
+mercante). Segure uma fruta para o botao Armazenar Frutas aparecer e marque
+esse ponto. Antes de cada lancamento o macro aperta 2 (ou 3, com o mercante);
+se o botao verde aparecer, guarda a fruta e volta para a vara (1). Se o "?" da
+fruta estiver em outro espaco, ele tambem procura la.
 Sao 3 tentativas. Se o jogo nao aceitar (fruta repetida, por exemplo), ele
 abre o inventario com a tecla ('), arrasta a fruta para um lugar vazio e
 fecha. Se nem isso der certo, tenta de novo depois de 10 lancamentos.
@@ -75,12 +81,33 @@ VENDER PEIXES
 Fique perto do Comprador de Peixes (tecla T) e marque os 6 pontos: o numero
 do seu dinheiro (canto inferior esquerdo), Claro, Vender Tudo do primeiro
 peixe, Aceitar (na confirmacao), X vermelho e o botao "..." do centro.
-ATENCAO: "Vender Tudo" vende todos os peixes da lista, inclusive os raros.
+Escolha quais raridades vender: comum (moldura branca), rara (azul-clara), roxa
+e lendaria (arco-iris). As desmarcadas ficam guardadas. No comeco, so comum e
+rara estao marcadas. Se a cor da moldura nao estiver clara, ele nao vende.
+Perto de 1 milhao, ele vende um peixe por vez, para nao gastar peixes a toa.
 Com 1 milhao de dinheiro o macro para de vender e continua pescando. Se o
 dinheiro encher no meio da venda, ele tenta mais algumas vezes, fecha a loja
 e volta a pescar.
 
-AJUSTES DA BARRA (tela Pesca)
+COMPRAR NO MERCANTE (Mercante, Opcoes; sem pontos para marcar)
+Hotbar: vara no 1, Snail Phone no 2 e o 3 vazio (a fruta que cair fica no 3).
+Deixe o jogo em ingles: o macro le o nome dos itens nesse idioma.
+O mercante chega a cada hora cheia e meia hora e fica 10 minutos. Nesse tempo,
+entre dois lancamentos, o macro usa o Snail Phone, abre a loja, compra os itens
+marcados, fecha, volta para a vara e continua pescando.
+O numero ao lado do item e quantos comprar por visita; 0 compra todo o estoque.
+Primeiro teste: ligue "Modo teste". Ele faz tudo, mas recusa a compra no fim.
+Se o mercante nao estiver la, ele tenta de novo depois de 1 minuto, ate 4 vezes.
+Cada visita guarda fotos da loja e de cada confirmacao na pasta lojas, e uma
+linha com o resultado em visitas.txt. Ficam as fotos das ultimas 50 visitas.
+Para ver: Mercante, Painel, "Abrir pasta". O Painel mostra tambem quanto falta
+para a proxima loja, quando a atual some, e o que ja foi comprado.
+O macro so clica com o Snail Phone na mao e so aceita se o nome na confirmacao
+for o do item escolhido.
+Funciona junto com iscas, frutas e venda: ele faz uma coisa de cada vez.
+Feche outros macros (como o ZenithMacro), porque eles disputam o mouse e o F6.
+
+AJUSTES DA BARRA (tela Minigame)
 "Seguir a barra pelo": use centro. Troque para topo so se a parte de baixo
 da barra preta nunca sair do fundo.
 "Antecipacao": aumente um pouco se a barra passar do ponto.
@@ -91,8 +118,8 @@ do mouse), aperte F8 com o minigame na tela e cubra o tubo azul e a barra verde
 inteiros. Mudou a distancia da camera? Marque a area de novo.
 Na tela Ajustes, "Abrir pasta" mostra o registro (gpo_reeling_log.csv) e a
 pasta diagnostico, com as imagens. Envie os dois e o historico da tela Inicio.
-As imagens "venda_", "fruta_", "dropou_" e "sem_mordida_" mostram a tela
-inteira: confira antes de enviar.
+As imagens "venda_", "fruta_", "dropou_", "sem_mordida_" e "mercante_"
+mostram a tela inteira: confira antes de enviar.
 Depois de 10 lancamentos seguidos sem mordida, o macro avisa na tela Inicio e
 guarda a foto sem_mordida_DATA_HORA, mas continua tentando. Veja se a camera
 virou: o clique e sempre no mesmo ponto da tela.

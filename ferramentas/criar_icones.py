@@ -76,6 +76,12 @@ def menu_icons() -> dict[str, Image.Image]:
     draw.rounded_rectangle((464, 330, 560, 694), 40, fill=(0, 0, 0, 0))
     icons["vender"] = image
 
+    image, draw = canvas()  # shopping bag
+    draw.arc((342, 90, 682, 520), 180, 360, fill=WHITE, width=72)
+    draw.rounded_rectangle((170, 330, 854, 910), 80, fill=WHITE)
+    draw.arc((362, 330, 662, 640), 0, 180, fill=(0, 0, 0, 0), width=60)
+    icons["mercante"] = image
+
     image, draw = canvas()  # gear
     for n in range(8):
         a = n * pi / 4

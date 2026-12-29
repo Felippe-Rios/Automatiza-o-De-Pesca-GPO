@@ -1,11 +1,13 @@
 """A venda termina certo, inclusive quando o dinheiro enche no meio?"""
 
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
 
 import gpo_fishing_macro as engine
+import gpo_sale as sale
 from testes.apoio import MouseFalso, TecladoFalso, TelaFalsa, TesteDoMacro, foto
 from testes.test_compra_e_frutas import em_pontos
 
@@ -103,8 +105,10 @@ class TesteVenda(TesteDoMacro):
     def vender(self, comprador):
         macro = self.criar_macro(
             MouseFalso(comprador.clique), TecladoFalso(comprador.tecla),
-            sell_enabled=True, bait_points=em_pontos(LUGARES, 1000, 1080),
+            sell_enabled=True, sell_rarities=list(sale.RARITIES),
+            bait_points=em_pontos(LUGARES, 1000, 1080),
         )
+        macro.reader = mock.Mock(ready=lambda: False)  # Windows sem leitor de texto.
         macro.cast_point = (700, 100)
         macro.casts_since_sell = 50
         macro.recast(TelaFalsa(1000, 1080, comprador.desenhar))
