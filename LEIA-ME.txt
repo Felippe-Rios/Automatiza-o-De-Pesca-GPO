@@ -1,4 +1,4 @@
-MACRO DE PESCA GPO 2.0
+MACRO DE PESCA GPO 2.0.1
 
 INSTALAR COM O INSTALADOR (Windows 10 ou 11)
 1. Abra o GPO-Fishing-Setup e clique em Avancar ate o fim. Nao precisa de
@@ -84,7 +84,8 @@ peixe, Aceitar (na confirmacao), X vermelho e o botao "..." do centro.
 Escolha quais raridades vender: comum (moldura branca), rara (azul-clara), roxa
 e lendaria (arco-iris). As desmarcadas ficam guardadas. No comeco, so comum e
 rara estao marcadas. Se a cor da moldura nao estiver clara, ele nao vende.
-Perto de 1 milhao, ele vende um peixe por vez, para nao gastar peixes a toa.
+O macro le o preco: se 40 peixes nao passam de 1 milhao, vende todos de uma
+vez. So vende um por vez quando poderia passar, para nao gastar peixes a toa.
 Com 1 milhao de dinheiro o macro para de vender e continua pescando. Se o
 dinheiro encher no meio da venda, ele tenta mais algumas vezes, fecha a loja
 e volta a pescar.
@@ -96,6 +97,13 @@ O mercante chega a cada hora cheia e meia hora e fica 10 minutos. Nesse tempo,
 entre dois lancamentos, o macro usa o Snail Phone, abre a loja, compra os itens
 marcados, fecha, volta para a vara e continua pescando.
 O numero ao lado do item e quantos comprar por visita; 0 compra todo o estoque.
+Com a venda automatica ligada, 3 minutos antes da loja ele vende os peixes
+escolhidos para ter o maximo de dinheiro, e so compra isca depois da visita.
+O Mythical Fruit Chest e comprado antes dos outros itens. Se ele estiver na
+loja e faltar dinheiro, o macro vende qualquer peixe, ATE OS GUARDADOS (os mais
+valiosos por ultimo), ate chegar a 1 milhao, e volta para comprar.
+Para impedir: desligue "Vender qualquer peixe pelo bau mitico".
+Com o mercante ligado, um erro na venda nao pausa o macro.
 Primeiro teste: ligue "Modo teste". Ele faz tudo, mas recusa a compra no fim.
 Se o mercante nao estiver la, ele tenta de novo depois de 1 minuto, ate 4 vezes.
 Cada visita guarda fotos da loja e de cada confirmacao na pasta lojas, e uma

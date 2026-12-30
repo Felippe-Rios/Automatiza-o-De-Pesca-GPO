@@ -28,7 +28,7 @@ Um minigame completo, jogado pelo macro. A barra preta acompanha a linha branca 
 - **Usa a melhor isca:** começa pela lendária, passa para a rara quando ela acaba e termina na comum.
 - **Compra iscas** a cada quantidade de lançamentos que você escolher.
 - **Guarda frutas** quando uma aparece na hotbar e conta quantas droparam. Se o jogo não aceitar, leva a fruta para o inventário.
-- **Vende só os peixes que você escolher:** comuns, raros, roxos ou lendários. Os outros ficam guardados. Perto do limite, vende um por vez para não desperdiçar peixes. Para quando o dinheiro chega ao limite do jogo.
+- **Vende só os peixes que você escolher:** comuns, raros, roxos ou lendários. Os outros ficam guardados. Vende um por vez só quando vender todos passaria do limite. Para quando o dinheiro chega ao limite do jogo.
 - **Compra no mercante viajante:** a cada meia hora, entre dois lançamentos, abre a loja com o Snail Phone, compra os itens que você escolheu e volta a pescar. Guarda fotos de cada loja aberta, para você conferir depois. Precisa do jogo em inglês.
 - **Avisa quando nada morde:** depois de 10 lançamentos seguidos sem mordida, mostra um aviso, guarda uma foto da tela e continua tentando.
 

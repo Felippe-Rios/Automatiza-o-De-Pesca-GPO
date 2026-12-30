@@ -92,6 +92,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "merchant_enabled": False,
     "merchant_items": {},
     "merchant_test": False,
+    # Sells even the kept fish when the mythical chest is there and money lacks.
+    "merchant_sell_any": True,
     "config_version": 3,
     "area_calibrated": False,
     "setup_done": False,
@@ -695,6 +697,8 @@ SLOT_KEYS = "1234567890"
 STORE_TRIES = 3
 FRUIT_RETRY_CASTS = 10
 NO_BITE_WARNING = 10
+FILL_SECONDS = 180  # The money is filled this long before the merchant comes.
+CHEST_SALES = 2  # Times to go back to the fish for the chest, in one visit.
 MERCHANT_TRIES = 4  # In each visit of the merchant (he stays for 10 minutes).
 MERCHANT_RETRY_SECONDS = 60.0
 SHOP_FOLDER = "lojas"  # Pictures of each visit to the merchant.
@@ -1013,15 +1017,6 @@ def card_changed(before: np.ndarray, after: np.ndarray) -> bool:
     return int(np.count_nonzero(lost | added)) >= 6
 
 
-def picture_changed(before: np.ndarray, after: np.ndarray) -> bool:
-    """True when the letters of a small crop are different."""
-    old = np.minimum(before[:, :, 1], before[:, :, 2])
-    new = np.minimum(after[:, :, 1], after[:, :, 2])
-    lost = (old >= 215) & (new <= 160)
-    added = (new >= 215) & (old <= 160)
-    return int(np.count_nonzero(lost | added)) >= 6
-
-
 def is_store_button(image: np.ndarray) -> bool:
     """True when the crop has the green of the Armazenar Frutas button."""
     hsv = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_BGR2HSV)
@@ -1058,6 +1053,14 @@ class FishingMacro:
         self.fruit_pause = 0
         self.casts_since_sell = 0
         self.sell_blocked = False
+        self.sale_limit: float | None = None  # When the sale has to stop.
+        self.sale_enough = False  # The last sale filled the money.
+        self.sale_ceiling: int | None = None  # The money is never above this.
+        self.filled_for: int | None = None  # Visit that already has the money.
+        self.money_now: int | None = None  # Before opening the shop.
+        self.chest_missed = False  # It was in the shop, but money lacked.
+        self.chest_sales = 0
+        self.counted_visit: int | None = None
         self.list_at_end = False
         self.minigames = 0
         self.no_bites = 0
@@ -1761,9 +1764,7 @@ class FishingMacro:
             self.click_at(sct, "aceitar")
             if self.wait_sell_step(sct, "aceitar", False, 1.5):
                 return
-        self.enabled.clear()
-        self.save_sale_error(sct)
-        print("A confirmação não fechou. Macro pausado; confira o ponto Aceitar.")
+        self.sale_failed(sct, "A confirmação não fechou.", "confira o ponto Aceitar.")
         raise BuyAborted
 
     def sale_done(
@@ -1896,7 +1897,8 @@ class FishingMacro:
     def sell_from_list(self, sct: mss.mss, chosen: set[str]) -> tuple[int, bool]:
         sold = refused = blind = highest = 0
         clicked: list[np.ndarray] = []
-        priced: tuple[np.ndarray, int] | None = None  # A price card and its value.
+        # Prices learned from the money: rarity, picture of the price, value.
+        learned: list[tuple[str | None, np.ndarray, int]] = []
         can_read = self.reader.ready()
         for _ in range(4):  # Sales move the list, so look at it all again.
             sold_before = sold
@@ -1908,6 +1910,10 @@ class FishingMacro:
                 number = self.read_money(sct)
                 if number is not None and self.money_full(sct, number):
                     print("O dinheiro chegou a 1 milhão. Parando a venda.")
+                    self.sale_enough = True
+                    return sold, False
+                if self.sale_limit is not None and time.monotonic() >= self.sale_limit:
+                    print("Parei de vender para dar tempo de ir ao mercante.")
                     return sold, False
                 rarity, place = next(
                     ((kind, spot) for kind, spot in self.look_at_fish(sct)
@@ -1923,21 +1929,31 @@ class FishingMacro:
                 if money is not None:
                     # Selling never lowers the money: a lower value is a bad read.
                     highest = money = max(money, highest)
+                    self.sale_ceiling = money
                 card = self.grab_near(sct, place, *CARD_BOX)
-                price_card = self.grab_near(sct, place, *PRICE_BOX)
-                price = None
-                if priced is not None and not picture_changed(priced[0], price_card):
-                    price = priced[1]
-                if money is not None:
-                    sell_all = sale.fits_all(rarity, price, money)
+                price_card = self.grab_near(sct, place, *sale.PRICE_BOX)
+                price = next(
+                    (value for kind, picture, value in learned
+                     if kind == rarity and sale.same_price(picture, price_card)),
+                    None,
+                )
+                for _ in range(3 if price is None and can_read else 0):
+                    # The scenery moves behind the letters: look again if unclear.
+                    look = self.grab_near(sct, place, *sale.PRICE_BOX)
+                    price = sale.fish_price(look, rarity, self.reader.read)
+                    if price is not None:
+                        break
+                    self.wait(0.15)
+                if self.sale_ceiling is not None and can_read:
+                    sell_all = sale.fits_all(rarity, price, self.sale_ceiling)
                 else:
                     sell_all = not can_read
-                    if not sell_all:
-                        blind += 1
-                        if blind > MAX_BLIND_SALES:
-                            print("Não consegui ler o dinheiro. Vendi só alguns "
-                                  "peixes, um por vez, e continuo na próxima.")
-                            return sold, False
+                if money is None and not sell_all:
+                    blind += 1
+                    if blind > MAX_BLIND_SALES:
+                        print("Não consegui ler o dinheiro. Vendi só alguns "
+                              "peixes, um por vez, e continuo na próxima.")
+                        return sold, False
                 if money is None:
                     # Without the money, only the card tells if it was sold.
                     if any(not card_changed(old, card) for old in clicked):
@@ -1950,9 +1966,14 @@ class FishingMacro:
                 if money is not None and now is not None:
                     done = now > money
                     if done and not sell_all:
-                        priced = price_card, now - money
+                        learned.append((rarity, price_card, now - money))
                         print(f"Vendi 1 peixe por {now - money:,} Peli "
                               "para não passar de 1 milhão.".replace(",", "."))
+                if now is not None:
+                    self.sale_ceiling = max(now, highest)
+                elif self.sale_ceiling is not None:
+                    amount = sale.MAX_OF_EACH if sell_all else 1
+                    self.sale_ceiling += amount * sale.price_limit(rarity, price)
                 if done:
                     sold += 1
                     refused = 0 if money is not None else refused
@@ -1994,32 +2015,75 @@ class FishingMacro:
         for old in sorted(folder.glob(f"{name}_*.png"))[:-5]:
             old.unlink()
 
-    def sell_fish(self, sct: mss.mss) -> None:
+    def sale_failed(self, sct: mss.mss, problem: str, advice: str) -> None:
+        """Stop a sale that went wrong.
+
+        With the merchant on, pausing would lose the next shops, so it closes
+        the windows and keeps fishing.
+        """
+        self.save_sale_error(sct)
+        if bool(self.config["merchant_enabled"]):
+            print(f"{problem} Continuo pescando para não perder o mercante; {advice}")
+            self.casts_since_sell = 0
+            self.leave_buyer(sct)
+        else:
+            self.enabled.clear()
+            print(f"{problem} Macro pausado; {advice}")
+
+    def leave_buyer(self, sct: mss.mss) -> None:
+        """Close what a sale may have left open."""
+        for _ in range(5):
+            self.wait(0.5)
+            for name in ("fechar", "continuar"):
+                if self.sell_step_visible(sct, name):
+                    self.click_at(sct, name)
+                    break
+            else:
+                return
+
+    def can_sell(self) -> bool:
+        points = self.config["bait_points"]
+        return bool(self.config["sell_enabled"]) and all(n in points for n in SELL_POINTS)
+
+    def sell_fish(self, sct: mss.mss, anything: bool = False) -> None:
+        """Sell the chosen fish until the money is full.
+
+        With anything, if they are not enough, the others are sold too.
+        """
         points = self.config["bait_points"]
         missing = [name for name in SELL_POINTS if name not in points]
         if missing:
             self.enabled.clear()
             print(f"Venda não configurada. Marque: {', '.join(missing)}.")
             return
+        self.sale_enough = False
         money = self.read_money(sct)
-        if money is None:
+        if money is None and bool(self.config["merchant_enabled"]):
+            self.wait(1.0)  # Something may be passing in front of it.
+            money = self.read_money(sct)
+        if money is None and not anything:
+            if bool(self.config["merchant_enabled"]):
+                self.casts_since_sell = 0
+                print("Não consegui ler o dinheiro. Tento vender na próxima vez.")
+                return
             self.sell_blocked = True
             print("Não consegui ler o dinheiro, então não vou vender. Confira o "
                   "ponto Dinheiro e reinicie com F6.")
             return
-        if self.money_full(sct, money):
+        if money is not None and self.money_full(sct, money):
             self.casts_since_sell = 0
+            self.sale_enough = True
             print("Dinheiro no máximo (1 milhão). Continuando sem vender.")
             return
         self.release_mouse()
         print("Vendendo os peixes...")
+        # The list may hide the money, so remember how much there was.
+        self.sale_ceiling = self.read_money_value(sct) if self.reader.ready() else None
         self.wait(0.8)
         self.tap("t")
         if not self.wait_sell_step(sct, "claro", True, 3.0):
-            self.enabled.clear()
-            self.save_sale_error(sct)
-            print("A conversa com o comprador não abriu. Macro pausado; "
-                  "fique perto dele e confira o ponto Claro.")
+            self.sale_failed(sct, "A conversa com o comprador não abriu.",
+                             "fique perto dele e confira o ponto Claro.")
             return
         for _ in range(3):
             self.wait(0.4)
@@ -2028,9 +2092,7 @@ class FishingMacro:
             if opened or not self.sell_step_visible(sct, "claro"):
                 break
         if not opened and not self.wait_sell_step(sct, "fechar", True, 1.5):
-            self.enabled.clear()
-            self.save_sale_error(sct)
-            print("A lista de peixes não abriu. Macro pausado; confira os pontos.")
+            self.sale_failed(sct, "A lista de peixes não abriu.", "confira os pontos.")
             return
         self.wait(0.5)
         self.show_money(sct)
@@ -2039,12 +2101,20 @@ class FishingMacro:
             sold, refused = self.sell_listed_fish(sct)
         else:
             sold, refused = self.sell_chosen_fish(sct, chosen)
+            if anything:
+                # From the least valuable; the last one takes any unclear frame.
+                steps = [{name} for name in sale.RARITIES if name not in chosen]
+                for others in (*steps, set(sale.RARITIES)):
+                    late = self.sale_limit is not None and time.monotonic() >= self.sale_limit
+                    if self.sale_enough or late:
+                        break
+                    more, refused = self.sell_chosen_fish(sct, others)
+                    sold += more
         if refused:
             self.save_sale_error(sct)
         self.click_at(sct, "fechar")
         if not self.wait_sell_step(sct, "fechar", False, 2.0):
-            self.enabled.clear()
-            print("A lista de peixes não fechou. Macro pausado; confira o ponto X.")
+            self.sale_failed(sct, "A lista de peixes não fechou.", "confira o ponto X.")
             return
         for _ in range(3):
             if not self.wait_sell_step(sct, "continuar", True, 1.5):
@@ -2053,8 +2123,7 @@ class FishingMacro:
             self.wait(0.6)
         else:
             if self.sell_step_visible(sct, "continuar"):
-                self.enabled.clear()
-                print("A conversa não fechou. Macro pausado; confira o ponto '...'.")
+                self.sale_failed(sct, "A conversa não fechou.", "confira o ponto '...'.")
                 return
         self.casts_since_sell = 0
         self.wait(0.5)
@@ -2066,6 +2135,19 @@ class FishingMacro:
             else:
                 print("O jogo recusou a venda. Vou tentar de novo na próxima vez.")
         print(f"Venda encerrada ({sold} vendas). Voltando a pescar.")
+
+    def try_to_sell(self, sct: mss.mss, seconds: float | None = None, anything: bool = False) -> None:
+        """sell_fish for the merchant: a problem in the sale never stops the visit."""
+        if seconds is not None:
+            self.sale_limit = time.monotonic() + max(0.0, seconds)
+        try:
+            self.sell_fish(sct, anything)
+        except BuyAborted:
+            print("Venda interrompida.")
+            if self.enabled.is_set():
+                self.leave_buyer(sct)
+        finally:
+            self.sale_limit = None
 
     # ---- Traveling Merchant ----
 
@@ -2138,6 +2220,67 @@ class FishingMacro:
             and self.merchant_tries < MERCHANT_TRIES
             and time.monotonic() >= self.merchant_next
         )
+
+    def merchant_near(self) -> bool:
+        """True while the money is being kept for a visit that did not happen yet."""
+        if not bool(self.config["merchant_enabled"]) or not self.can_sell():
+            return False
+        now = time.time()
+        if merchant.arriving(now, FILL_SECONDS) is not None:
+            return True
+        visit = merchant.visit_window(now)
+        return visit is not None and (visit != self.merchant_visit or (
+            not self.merchant_done and self.merchant_tries < MERCHANT_TRIES))
+
+    def fill_money(self, sct: mss.mss) -> None:
+        """Before the merchant comes, sell the chosen fish to have the most money."""
+        visit = merchant.arriving(time.time(), FILL_SECONDS)
+        if visit is None or visit == self.filled_for or not self.can_sell():
+            return
+        self.filled_for = visit
+        with talking_about("mercante"):
+            print("O mercante está chegando. Enchendo o dinheiro antes.")
+        self.try_to_sell(sct)
+
+    def merchant_round(self, sct: mss.mss) -> None:
+        """Fill the money, visit the shop and go back to the fish for the chest."""
+        if self.merchant_tries == 0:
+            self.chest_sales = 0
+            if self.can_sell():
+                left = merchant.seconds_left(time.time()) - 180
+                if left > 30:
+                    self.try_to_sell(sct, left)
+                if not self.enabled.is_set():
+                    return
+        while True:
+            with talking_about("mercante"):
+                self.visit_merchant(sct)
+            if not self.chest_missed or not self.enabled.is_set():
+                return
+            self.chest_sales += 1
+            with talking_about("mercante"):
+                print(f"O {merchant.CHEST} está na loja e falta dinheiro! "
+                      "Vou vender qualquer peixe e volto para comprar.")
+            left = merchant.seconds_left(time.time()) - 45
+            self.try_to_sell(sct, left, anything=True)
+            if not self.sale_enough:
+                self.chest_sales = CHEST_SALES  # There is nothing else to sell.
+            if not self.enabled.is_set():
+                return
+
+    def chest_lacks_money(self, picture: np.ndarray, card: merchant.Card) -> bool:
+        """After a chest that was not bought: is it worth selling more fish?"""
+        if (
+            bool(self.config["merchant_test"])
+            or not bool(self.config["merchant_sell_any"])
+            or not self.can_sell()
+            or self.chest_sales >= CHEST_SALES
+            or merchant.seconds_left(time.time()) < 90
+            or (self.money_now or 0) >= sale.MAX_MONEY
+            or merchant.sold_out(picture, card, self.reader)
+        ):
+            return False
+        return True
 
     def open_shop(self, sct: mss.mss) -> str | None:
         """Use the Snail Phone; answer the window that opened."""
@@ -2247,17 +2390,37 @@ class FishingMacro:
         return merchant.list_moved(before, after, merchant.find_cards(before))
 
     def buy_wanted(self, sct: mss.mss) -> None:
-        """Go down the list buying the chosen items up to their limits."""
+        """Buy the chosen items; the chest first, so nothing takes its money."""
         limits = {
             name: min(int(limit) or MERCHANT_MAX_BUYS, MERCHANT_MAX_BUYS)
             for name, limit in self.config["merchant_items"].items()
         }
-        closed: set[str] = set()  # Out of stock or refused by the game.
         # The unwanted names also compete, so a similar one is not confused.
         names = list(dict.fromkeys([*limits, *merchant.ITEMS]))
         seen: set[str] = set()
         self.shop_seen = seen
-        new_page = True
+        chest = {name: limit for name, limit in limits.items() if name == merchant.CHEST}
+        others = {name: limit for name, limit in limits.items() if name != merchant.CHEST}
+        if chest:
+            self.buy_from_list(sct, chest, names, photos=True)
+            if self.chest_missed:
+                return  # The other items wait until the chest is bought.
+        if others and (not chest or seen & set(others)):
+            if chest:
+                for _ in range(20):
+                    if not self.scroll_shop(sct, 1):
+                        break
+            self.buy_from_list(sct, others, names, photos=not chest)
+        if not seen & set(limits):
+            print("Nenhum dos itens escolhidos está na loja desta vez.")
+
+    def buy_from_list(
+        self, sct: mss.mss, limits: dict[str, int], names: list[str], photos: bool
+    ) -> None:
+        """Go down the list once buying these items up to their limits."""
+        closed: set[str] = set()  # Out of stock or refused by the game.
+        seen = self.shop_seen
+        new_page = photos
         for _ in range(80):
             self.wait(0.3)
             if self.wait_shop(sct, ("shop",), 3.0) != "shop":
@@ -2277,15 +2440,28 @@ class FishingMacro:
                 name = wanted[0].name
                 if self.buy_item(sct, wanted[0]):
                     self.merchant_counts[name] = self.merchant_counts.get(name, 0) + 1
-                else:
-                    closed.add(name)
+                    self.money_now = None  # It went down.
+                    continue
+                closed.add(name)
+                if name == merchant.CHEST:
+                    self.chest_missed = self.chest_lacks_money(picture, wanted[0])
+                    if self.chest_missed:
+                        return
                 continue
             # Nothing else here: scroll, and stop when the list does not move.
             if not self.scroll_shop(sct, -1):
                 break
-            new_page = True
-        if not seen & set(limits):
-            print("Nenhum dos itens escolhidos está na loja desta vez.")
+            new_page = photos
+
+    def look_at_money(self, sct: mss.mss) -> int | None:
+        if MONEY_POINT not in self.config["bait_points"]:
+            return None
+        number = self.read_money(sct)
+        if number is None:
+            return None
+        if self.money_full(sct, number):
+            return sale.MAX_MONEY
+        return self.read_money_value(sct)
 
     def visit_merchant(self, sct: mss.mss) -> None:
         """Open the shop with the Snail Phone, buy and go back to the rod."""
@@ -2300,12 +2476,16 @@ class FishingMacro:
         print("Visitando o mercante...")
         self.shop_stamp, self.shop_photos = time.strftime("%Y%m%d_%H%M%S"), 0
         self.shop_seen = set()
+        self.merchant_done = self.chest_missed = False
+        self.money_now = self.look_at_money(sct)
         bought = self.items_bought
         result = "A visita foi interrompida."
         try:
             window = self.open_shop(sct)
             if window == "shop":
-                self.shops_visited += 1
+                if self.counted_visit != self.merchant_visit:
+                    self.counted_visit = self.merchant_visit
+                    self.shops_visited += 1
                 self.wait(0.6)
                 for _ in range(20):  # The list may be where it was left.
                     if not self.scroll_shop(sct, 1):
@@ -2317,6 +2497,8 @@ class FishingMacro:
                     print(f"Itens que reconheci na loja: {items}.")
                     result = (f"Loja aberta. Itens: {items}. "
                               f"Comprados: {self.items_bought - bought}.")
+                    if self.chest_missed:
+                        result += f" Faltou dinheiro para o {merchant.CHEST}."
                 else:
                     self.save_shop(sct, "loja")
                     result = "Loja aberta, mas não reconheci o idioma."
@@ -2363,11 +2545,14 @@ class FishingMacro:
                 print("Armazenamento interrompido. Confira se a vara está na mão.")
             if not self.enabled.is_set():
                 return
+        if bool(self.config["merchant_enabled"]):
+            self.fill_money(sct)
+            if not self.enabled.is_set():
+                return
         if bool(self.config["merchant_enabled"]) and self.merchant_due():
             bought = self.items_bought
             try:
-                with talking_about("mercante"):
-                    self.visit_merchant(sct)
+                self.merchant_round(sct)
                 if self.items_bought > bought and bool(self.config["fruit_enabled"]):
                     # A bought fruit also goes to the hotbar, but is not a drop.
                     self.store_fruit(sct, starting=True)
@@ -2387,7 +2572,11 @@ class FishingMacro:
                     return
         if bool(self.config["bait_enabled"]):
             due = self.casts_since_buy >= int(self.config["bait_every_casts"])
-            if due or (starting and bool(self.config["bait_on_start"])):
+            due = due or (starting and bool(self.config["bait_on_start"]))
+            if due and self.merchant_near():
+                # Buying bait now could leave too little money for the chest.
+                self.casts_since_buy = int(self.config["bait_every_casts"])
+            elif due:
                 try:
                     self.buy_bait(sct)
                 except BuyAborted:

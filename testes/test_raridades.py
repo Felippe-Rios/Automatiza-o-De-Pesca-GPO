@@ -1,6 +1,7 @@
 """Venda por raridade: os peixes protegidos ficam mesmo guardados?"""
 
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -210,8 +211,37 @@ class TesteRaridades(TesteDoMacro):
     def test_aprende_o_preco_e_volta_a_vender_tudo(self):
         """Com 850 mil, vende 1 raro, ve quanto ele vale e percebe que cabem 40."""
         jogo = ListaDePeixes(lista(rara=1), dinheiro=850_000, quantidade=30)
-        self.vender(jogo, ["rara"])
+        with mock.patch.object(sale, "fish_price", return_value=None):  # Preco ilegivel.
+            self.vender(jogo, ["rara"])
         self.assertEqual((jogo.peixes, jogo.cliques), ([], {"um": 1, "tudo": 1}))
+
+    def test_995_mil_com_peixes_de_99_vende_tudo_de_uma_vez(self):
+        """O caso do usuario: 40 x 99 nao chega ao maximo."""
+        jogo = ListaDePeixes([("comum", 99)], dinheiro=995_000, quantidade=40)
+        self.vender(jogo, ["comum"])
+        self.assertEqual((jogo.dinheiro, jogo.cliques), (998_960, {"um": 0, "tudo": 1}))
+
+    def test_le_o_preco_das_fotos(self):
+        ler = Reader().read
+        x1, y1, x2, y2 = sale.PRICE_BOX
+        precos = {}
+        for numero in (19, 20, 21):
+            tela = foto(f"peixes/lista_ingles_{numero}")
+            cortes = [(p.rarity, tela[max(0, p.y + y1) : p.y + y2, p.x + x1 : p.x + x2])
+                      for p in sale.find_fish(tela)]
+            precos[numero] = [sale.fish_price(corte, r, ler) for r, corte in cortes]
+            if numero > 19:
+                precos[numero, "cortes"] = [corte for _r, corte in cortes]
+        # None: ilegivel ou tapado na foto. O que importa e nunca ler errado.
+        self.assertEqual(precos[19], [12397, None, None, None, 1272])
+        self.assertEqual(precos[20], [None, 1971, 1822, 168, 231])
+        self.assertEqual(precos[21], precos[20])
+        # O fundo mudou entre as duas fotos. Na duvida, precos iguais podem
+        # parecer diferentes (o de 1822), mas o contrario nunca pode acontecer.
+        antes, depois = precos[20, "cortes"][1:], precos[21, "cortes"][1:]
+        for i, um in enumerate(antes):
+            for j, outro in enumerate(depois):
+                self.assertEqual(sale.same_price(um, outro), i == j != 1, (i, j))
 
     def test_dinheiro_ilegivel_vende_de_um_em_um(self):
         jogo = ListaDePeixes(lista(rara=2), conversa_fecha=False, dinheiro=990_000, quantidade=40)

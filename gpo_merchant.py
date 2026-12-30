@@ -49,6 +49,8 @@ ITEMS = (
     "Golden Hook",
     "Rare Fish Bait",
 )
+CHEST = "Mythical Fruit Chest"  # So rare that it comes before everything else.
+STOCK_BOX = (0, 84, 108, 28)  # From the corner of the gray part, like NAME_BOX.
 MIN_SIMILARITY = 0.7
 
 
@@ -63,6 +65,19 @@ class Card:
 
 
 STAY_SECONDS = 600  # The merchant stays 10 minutes on the server.
+
+
+def seconds_left(epoch: float) -> float:
+    """Time that is left to buy in this visit; negative when it is over."""
+    return LAST_SECOND - epoch % WINDOW_SECONDS
+
+
+def arriving(epoch: float, before: int) -> int | None:
+    """Number of the visit that starts in a moment, or None when it is far."""
+    number, second = divmod(epoch, WINDOW_SECONDS)
+    if second >= WINDOW_SECONDS - before:
+        return int(number) + 1
+    return int(number) if second < FIRST_SECOND else None
 
 
 def visit_window(epoch: float) -> int | None:
@@ -260,6 +275,19 @@ class Reader:
         )
         result = self.engine.recognize_async(bitmap).get()
         return " ".join(line.text for line in result.lines)
+
+
+def part_of_card(image: np.ndarray, card: Card, box: tuple[int, int, int, int]) -> np.ndarray:
+    x = card.x - CARD_MIDDLE[0] + box[0]
+    y = card.y - CARD_MIDDLE[1] + box[1]
+    return image[max(0, y) : y + box[3], x : x + box[2]]
+
+
+def sold_out(image: np.ndarray, card: Card, reader: Reader) -> bool:
+    """True only when "Stock: 0/..." is clear."""
+    crop = part_of_card(image, card, STOCK_BOX)
+    reads = [reader.read(crop, zoom).lower() for zoom in (2, 3, 4)]
+    return sum(bool(re.search(r"stock\W*[0o]\s?[/1l|]", text)) for text in reads) >= 2
 
 
 def read_cards(image: np.ndarray, names: list[str], reader: Reader) -> list[Card]:

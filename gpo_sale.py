@@ -30,7 +30,10 @@ MAX_MONEY = 1_000_000
 MAX_OF_EACH = 40  # The game keeps at most 40 of each fish.
 # More than any fish of that rarity costs, used until its price is known.
 PRICE_LIMITS = {"comum": 1_000, "rara": 5_000, "roxa": 20_000, "lendaria": 25_000}
+# Less than any fish of that rarity costs: a lower number is a bad read.
+LOWEST_PRICES = {"comum": 30, "rara": 500, "roxa": 3_000, "lendaria": 5_000}
 MONEY_COLOR = (187, 252, 255)
+PRICE_BOX = (-36, -72, 38, -46)  # From the middle of "Sell All".
 
 
 @dataclass
@@ -98,13 +101,57 @@ def find_fish(image: np.ndarray) -> list[Fish]:
     return sorted(found, key=lambda fish: (round(fish.y / 20), fish.x))
 
 
+def price_limit(rarity: str | None, price: int | None) -> int:
+    """The price, or the most this fish can cost while it is not known."""
+    return price or PRICE_LIMITS.get(rarity, max(PRICE_LIMITS.values()))
+
+
 def fits_all(rarity: str | None, price: int | None, money: int) -> bool:
     """True when even 40 of this fish would not pass the maximum money.
 
     Selling all of them near the maximum would throw most of the value away.
     """
-    price = price or PRICE_LIMITS.get(rarity, max(PRICE_LIMITS.values()))
-    return money + price * MAX_OF_EACH <= MAX_MONEY
+    return money + price_limit(rarity, price) * MAX_OF_EACH <= MAX_MONEY
+
+
+def yellow_letters(image: np.ndarray) -> np.ndarray:
+    """The points with the color of the money letters; the scenery is left out."""
+    return np.abs(image.astype(np.int16) - np.array(MONEY_COLOR)).max(axis=2) < 70
+
+
+def same_price(before: np.ndarray, after: np.ndarray) -> bool:
+    """Compare only the letters of two price pictures, not what is behind them."""
+    old, new = yellow_letters(before), yellow_letters(after)
+    if old.shape != new.shape or min(old.sum(), new.sum()) < 30:
+        return False
+    return max(
+        (old & moved).sum() / (old | moved).sum()
+        for moved in (np.roll(new, step, axis=0) for step in (-1, 0, 1))
+    ) >= 0.65
+
+
+def fish_price(
+    image: np.ndarray, rarity: str | None, read: Callable[[np.ndarray, int], str]
+) -> int | None:
+    """Read the price of a fish, or None when the readings do not agree."""
+    distance = np.abs(image.astype(np.int16) - np.array(MONEY_COLOR)).max(axis=2)
+    votes: Counter[int] = Counter()
+    lowest = LOWEST_PRICES.get(rarity, max(LOWEST_PRICES.values()))
+    for softness in (60, 110):
+        letters = (np.clip(distance / softness, 0, 1) * 255).astype(np.uint8)
+        letters = cv2.copyMakeBorder(letters, 12, 12, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        picture = cv2.cvtColor(letters, cv2.COLOR_GRAY2BGR)
+        for zoom in (2, 3, 4):
+            # Only whole numbers: "18n" and "1$35" are bad reads of others.
+            votes.update({
+                int(word) for word in read(picture, zoom).split()
+                if re.fullmatch(r"[1-9]\d{1,4}", word)
+                and lowest <= int(word) <= price_limit(rarity, None)
+            })
+    best = votes.most_common(2)
+    if not best or best[0][1] < 3 or (len(best) > 1 and best[1][1] > 1):
+        return None
+    return best[0][0]
 
 
 def money_value(image: np.ndarray, read: Callable[[np.ndarray, int], str]) -> int | None:

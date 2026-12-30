@@ -20,7 +20,7 @@ import gpo_fishing_macro as engine
 import gpo_merchant as merchant
 import gpo_sale as sale
 
-VERSION = "2.0"
+VERSION = "2.0.1"
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 START_DELAY = 3
 WINDOW_SIZE, GUIDE_SIZE = "760x670", "430x530"
@@ -396,7 +396,7 @@ class App:
         self.build_home()
         for variable in (self.enabled, self.store_fruits, self.sell):
             variable.trace_add("write", lambda *_: self.refresh_ready())
-        for variable in (self.merchant_on, self.merchant_test, self.merchant_others, *self.merchant_chosen.values()):
+        for variable in (self.merchant_on, self.merchant_test, self.sell_any, self.merchant_others, *self.merchant_chosen.values()):
             variable.trace_add("write", lambda *_: self.refresh_ready())
         self.refresh_points()
         self.show("inicio")
@@ -707,6 +707,11 @@ class App:
             card, "Modo teste", "merchant_test",
             "Faz tudo, mas recusa a compra no final. Não gasta dinheiro.",
         )
+        self.sell_any = self.check(
+            card, "Vender qualquer peixe pelo baú mítico", "merchant_sell_any",
+            "Se o Mythical Fruit Chest marcado estiver na loja e faltar dinheiro, vende\n"
+            "até os peixes guardados e volta. Precisa da venda automática ligada.",
+        )
         card = self.card(page, "Itens e quantidade por visita (0 = todo o estoque)")
         grid = ctk.CTkFrame(card, fg_color="transparent")
         grid.pack(fill="x", padx=16, pady=(4, 6))
@@ -862,6 +867,7 @@ class App:
             sell_rarities=[name for name, on in self.rarities.items() if on.get()],
             merchant_enabled=self.merchant_on.get(),
             merchant_test=self.merchant_test.get(),
+            merchant_sell_any=self.sell_any.get(),
             merchant_items=items,
         )
         engine.save_config(self.config)
